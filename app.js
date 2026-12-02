@@ -1,5 +1,5 @@
 "use strict";
-/* Teleprompter y ensayo. Sin servidor ni cuentas; el contenido va cifrado. */
+/* Ensayo de la charla. Sin servidor ni cuentas: el contenido va cifrado y todo lo tuyo se guarda solo en este dispositivo. */
 const SLIDES = window.SLIDES, CARDS = window.CARDS;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -7,31 +7,37 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 /* ---------- almacenamiento local (puede fallar: siempre con try) ---------- */
 const store = {
   get(k, d) { try { const v = localStorage.getItem("pres." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem("pres." + k, JSON.stringify(v)); } catch (e) {} }
+  set(k, v) { try { if (v === null) localStorage.removeItem("pres." + k); else localStorage.setItem("pres." + k, JSON.stringify(v)); } catch (e) {} }
 };
+const TABS = ["inicio", "prompter", "guion", "practicar", "diad"];
 const state = {
-  tab: store.get("tab3", "prompter"),
+  tab: TABS.includes(store.get("tab7", "inicio")) ? store.get("tab7", "inicio") : "inicio", back: "inicio",
   idx: Math.min(Math.max(store.get("idx", 0), 0), SLIDES.length - 1),
-  view: store.get("view", "kw"),       // kw | full
+  gMode: store.get("gMode", "leer"),      // leer | escuchar | memorizar
+  pMode: store.get("pMode", "preguntas"), // preguntas | rescate | pron
+  view: store.get("view", "full"),        // kw | full
   showES: store.get("showES", false),
   rate: store.get("rate", 0.85),
   hide: store.get("hide", 50),
   memIdx: store.get("memIdx", 0),
   pronHide: store.get("pronHide", false),
-  qMode: store.get("qMode", "preguntas")
+  auRate: store.get("auRate", 1), auText: store.get("auText", true)
 };
 
-/* ---------- utilidades de texto ---------- */
+/* ---------- utilidades ---------- */
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const pill = m => `<span class="pz p${m.length}" title="Pausa de ${m.length} s">${m.length}s</span>`;
 function fmt(t) {
   let h = esc(t);
+  h = h.replace(/\/{1,3}/g, pill); // primero las pausas: así no tocan las barras de las etiquetas
   h = h.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
-  h = h.replace(/\/{1,3}/g, pill);
   return h.replace(/\n/g, "<br>");
 }
+const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+function toast(t) { let el = $("#toast"); if (!el) { el = document.createElement("div"); el.id = "toast"; document.body.appendChild(el); } el.textContent = t; el.className = "show"; clearTimeout(toast.t); toast.t = setTimeout(() => { el.className = ""; }, 2200); }
+const seg = (name, cur, opts) => `<div class="seg">${opts.map(([v, l]) => `<button data-${name}="${v}" class="${cur === v ? "on" : ""}">${l}</button>`).join("")}</div>`;
 
-/* ---------- voz (síntesis del navegador, inglés británico) ---------- */
+/* ---------- voz sintética del navegador (frases sueltas) ---------- */
 let voice = null, speakToken = 0;
 function pickVoice() {
   if (!("speechSynthesis" in window)) return;
@@ -41,10 +47,10 @@ function pickVoice() {
 if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function stopSpeak() { speakToken++; if ("speechSynthesis" in window) speechSynthesis.cancel(); }
 function speak(text) {
-  if (!("speechSynthesis" in window)) { alert("Este navegador no tiene voz integrada."); return; }
-  stopSpeak();
+  if (!("speechSynthesis" in window)) { toast("Este navegador no tiene voz integrada."); return; }
+  stopSpeak(); AU.el.pause();
   const my = speakToken;
-  let clean = text.replace(/\*\*/g, "");
+  let clean = text.replace(/\*\*/g, "").replace(/\[[^\]]*\]/g, "");
   (window.TTS || []).forEach(([a, b]) => { clean = clean.split(a).join(b); });
   const queue = clean.split(/(\/{1,3})/).map(s => s.trim()).filter(Boolean)
     .map(p => /^\/+$/.test(p) ? { pause: p.length * 1000 } : { say: p });
@@ -61,118 +67,291 @@ function speak(text) {
   })();
 }
 
-/* ---------- plan de tiempos ---------- */
+/* ---------- plan de tiempos y cronómetro de sala ---------- */
 const BASE = 10 * 60 + 35;                     // 10:35
 const starts = []; let acc = 0;
 SLIDES.forEach(s => { starts.push(acc); acc += s.min; });
 const TOTAL = acc;
 const hhmm = m => { const t = Math.round(BASE + m); return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
-const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
-
 const timer = Object.assign({ running: false, start: 0, acc: 0 }, store.get("timer", {}));
 const elapsed = () => timer.acc + (timer.running ? Date.now() - timer.start : 0);
 function saveTimer() { store.set("timer", timer); }
 function tickClock() {
   const el = $("#clock"); if (!el) return;
-  const e = elapsed();
-  const plan = starts[state.idx] * 60000;
-  const d = e - plan;
-  let txt = "⏱ " + mmss(e);
-  el.className = "chip";
-  if (timer.running || e > 0) {
-    const sign = d > 0 ? "+" : "−";
-    txt += ` · plan ${mmss(plan)} (${sign}${mmss(Math.abs(d))})`;
-    if (d > 90000) el.classList.add("late"); else if (d < 90000) el.classList.add("ok");
+  const e = elapsed(), on = timer.running || e > 0;
+  el.hidden = !on;
+  if (on) {
+    const d = e - starts[state.idx] * 60000;
+    el.className = "chip " + (d > 90000 ? "late" : "ok");
+    el.textContent = `⏱ ${mmss(e)} · ${d > 0 ? "+" : "−"}${mmss(Math.abs(d))}`;
+    el.title = "Tiempo de sala y desvío respecto al plan de la diapositiva actual";
   }
-  el.textContent = txt;
   const big = $("#bigtimer"); if (big) big.textContent = mmss(e);
 }
 setInterval(tickClock, 500);
+function renderClock(el) {
+  if (!el) return;
+  const blocks = [];
+  SLIDES.forEach((s, i) => { if (!blocks.length || blocks[blocks.length - 1].name !== s.block) blocks.push({ name: s.block, i, from: starts[i], mins: 0 }); blocks[blocks.length - 1].mins += s.min; });
+  el.innerHTML = `
+    <div class="timer" id="bigtimer">${mmss(elapsed())}</div>
+    <div class="row">
+      <button class="btn big primary grow" id="tgo">${timer.running ? "Pausar" : (elapsed() > 0 ? "Continuar" : "Empezar")}</button>
+      <button class="btn big" id="trs">Reiniciar</button></div>
+    <details style="margin-top:10px"><summary class="meta">Dónde debes ir en cada momento</summary><table style="margin-top:6px">
+      <tr><th>Bloque</th><th>Diap.</th><th>Hora</th><th>Min</th></tr>
+      ${blocks.map(b => `<tr><td>${esc(b.name)}</td><td>${SLIDES[b.i].n}</td><td>${hhmm(b.from)} <span class="meta">(${mmss(b.from * 60000)})</span></td><td>${b.mins}</td></tr>`).join("")}
+    </table><div class="meta" style="margin-top:6px">Plan de ${Math.round(TOTAL)} min dentro de la franja de 50. El resto: preguntas de la delegación e imágenes.</div></details>`;
+  $("#tgo", el).onclick = () => {
+    if (timer.running) { timer.acc += Date.now() - timer.start; timer.running = false; }
+    else { timer.start = Date.now(); timer.running = true; }
+    saveTimer(); renderClock(el); tickClock();
+  };
+  $("#trs", el).onclick = () => { timer.running = false; timer.acc = 0; saveTimer(); renderClock(el); tickClock(); };
+}
 
-/* ---------- pestañas ---------- */
+/* ---------- audio de la charla (cifrado, con capítulos) ---------- */
+const AU = { el: new Audio(), url: null, loading: null, loop: false, loopIdx: 0, lastCh: -1 };
+AU.el.preload = "auto";
+const MK = (window.AUDIO && window.AUDIO.marks) || [];
+const DUR = (window.AUDIO && window.AUDIO.dur) || 0;
+const chapAt = t => { let i = 0; for (let k = 0; k < MK.length; k++) if (MK[k][1] <= t + 0.05) i = k; return i; };
+const chapEnd = i => (MK[i + 1] ? MK[i + 1][1] : (AU.el.duration || DUR));
+const slideIdxOfN = n => Math.max(0, SLIDES.findIndex(s => s.n === n));
+async function audioLoad() {
+  if (AU.url) return true;
+  if (!AU.loading) AU.loading = window.getAudio().then(b => { AU.url = URL.createObjectURL(b); AU.el.src = AU.url; AU.el.playbackRate = state.auRate; });
+  try { await AU.loading; return true; } catch (e) { AU.loading = null; return false; }
+}
+function seekChap(i, play) {
+  i = Math.max(0, Math.min(MK.length - 1, i));
+  AU.el.currentTime = MK[i][1] + 0.01; if (AU.loop) AU.loopIdx = i;
+  if (play) AU.el.play().catch(() => {});
+  auUI();
+}
+function mediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const i = chapAt(AU.el.currentTime), s = SLIDES[slideIdxOfN(MK[i] ? MK[i][0] : 1)];
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: `${s.n}. ${s.title}`, artist: "Ensayo de la charla", album: "Teleprompter" });
+    const set = (a, f) => { try { navigator.mediaSession.setActionHandler(a, f); } catch (e) {} };
+    set("play", () => AU.el.play()); set("pause", () => AU.el.pause());
+    set("seekbackward", () => { AU.el.currentTime = Math.max(0, AU.el.currentTime - 10); });
+    set("seekforward", () => { AU.el.currentTime = AU.el.currentTime + 10; });
+    set("previoustrack", () => seekChap(chapAt(AU.el.currentTime) - (AU.el.currentTime - MK[chapAt(AU.el.currentTime)][1] < 3 ? 1 : 0), true));
+    set("nexttrack", () => seekChap(chapAt(AU.el.currentTime) + 1, true));
+  } catch (e) {}
+}
+AU.el.addEventListener("timeupdate", () => {
+  if (AU.loop && MK.length) { const end = chapEnd(AU.loopIdx); if (AU.el.currentTime >= end - 0.2 || AU.el.currentTime < MK[AU.loopIdx][1] - 0.5) AU.el.currentTime = MK[AU.loopIdx][1] + 0.01; }
+  auUI();
+});
+["play", "pause", "ended", "loadedmetadata"].forEach(ev => AU.el.addEventListener(ev, () => { if (ev === "play") { stopSpeak(); mediaSession(); } auUI(); }));
+window.addEventListener("hashchange", () => { if (location.hash === "#teleprompter") AU.el.pause(); miniUI(); });
+function auUI() {
+  const t = AU.el.currentTime || 0, d = AU.el.duration || DUR, i = chapAt(t), n = MK[i] ? MK[i][0] : 1, si = slideIdxOfN(n), s = SLIDES[si];
+  const pb = $("#auPlay"); if (pb) pb.textContent = AU.el.paused ? "▶" : "⏸";
+  const tt = $("#auTime"); if (tt) tt.textContent = `${mmss(t * 1000)} / ${mmss(d * 1000)}`;
+  const bar = $("#auBar"); if (bar && !bar.dragging) bar.value = d ? Math.round(1000 * t / d) : 0;
+  if (i !== AU.lastCh) {
+    AU.lastCh = i;
+    const h = $("#auNow"); if (h) h.innerHTML = `<span class="meta">Diapositiva ${s.n} de ${SLIDES.length}</span><br><b>${esc(s.title)}</b>`;
+    const tx = $("#auTxt"); if (tx) tx.innerHTML = `<div class="script small">${fmt(getText(si))}</div>`;
+    $$("[data-ch]").forEach(b => b.classList.toggle("on", +b.dataset.ch === i));
+    const on = $(`[data-ch="${i}"]`); if (on && $("#auList") && $("#auList").open) on.scrollIntoView({ block: "nearest" });
+    if (!AU.el.paused) mediaSession();
+  }
+  miniUI();
+}
+function miniUI() {
+  const m = $("#mini"); if (!m) return;
+  const show = !!AU.url && (AU.el.currentTime > 0 || !AU.el.paused) && !(state.tab === "guion" && state.gMode === "escuchar") && location.hash !== "#teleprompter";
+  m.hidden = !show; document.body.classList.toggle("withmini", show);
+  if (!show) return;
+  const i = chapAt(AU.el.currentTime), s = SLIDES[slideIdxOfN(MK[i] ? MK[i][0] : 1)];
+  $("#miniPlay").textContent = AU.el.paused ? "▶" : "⏸";
+  $("#miniT").innerHTML = `<b>${s.n}. ${esc(s.title)}</b><small>${mmss(AU.el.currentTime * 1000)} · audio de la charla</small>`;
+}
+$("#miniPlay").onclick = () => { if (AU.el.paused) AU.el.play().catch(() => {}); else AU.el.pause(); };
+$("#miniGo").onclick = () => { state.gMode = "escuchar"; store.set("gMode", "escuchar"); showTab("guion"); };
+
+/* ---------- navegación ---------- */
 function showTab(t) {
-  stopSpeak(); if (window.PT) PT.leave(); if (window.ENS) ENS.leave();
-  state.tab = t; store.set("tab3", t);
+  stopSpeak(); qStop(); if (window.PT) PT.leave(); if (window.ENS) ENS.leave();
+  if (t !== "ajustes") { state.tab = t; store.set("tab7", t); } else state.back = state.tab === "ajustes" ? state.back : state.tab;
   $$(".tab").forEach(s => s.hidden = s.id !== "tab-" + t);
   $$("#nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ({ charla: renderCharla, prompter: () => PT.render(), memorizar: renderMem, pronunciar: renderPron, preguntas: renderPreg, reloj: renderReloj, diad: () => ENS.diaD($("#tab-diad")) })[t]();
-  window.scrollTo(0, 0);
+  ({ inicio: renderInicio, prompter: () => PT.render(), guion: renderGuion, practicar: renderPracticar, diad: renderDiaD, ajustes: renderAjustes })[t]();
+  if (t === "ajustes") { $$(".tab").forEach(s => s.hidden = s.id !== "tab-ajustes"); }
+  window.scrollTo(0, 0); miniUI();
 }
 $$("#nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$("#gear").onclick = () => showTab("ajustes");
 
-/* ---------- 1. CHARLA ---------- */
-function renderCharla() {
-  const s = SLIDES[state.idx];
-  const root = $("#tab-charla");
+/* ---------- INICIO ---------- */
+const ACT = {
+  audio: ["🎧 Escuchar", () => { state.gMode = "escuchar"; store.set("gMode", "escuchar"); showTab("guion"); }],
+  leer: ["📄 Guion", () => { state.gMode = "leer"; store.set("gMode", "leer"); showTab("guion"); }],
+  mem: ["🧠 Memorizar", () => { state.gMode = "memorizar"; store.set("gMode", "memorizar"); showTab("guion"); }],
+  prompter: ["▶ Ensayar", () => showTab("prompter")],
+  pron: ["🗣 Pronunciación", () => { state.pMode = "pron"; store.set("pMode", "pron"); showTab("practicar"); }],
+  preg: ["❓ Preguntas", () => { state.pMode = "preguntas"; store.set("pMode", "preguntas"); showTab("practicar"); }],
+  resc: ["🛟 Rescate", () => { state.pMode = "rescate"; store.set("pMode", "rescate"); showTab("practicar"); }],
+  stage: ["🎬 Modo escenario", () => PT.stage()],
+  clock: ["⏱ Cronómetro", () => showTab("diad")],
+  diad: ["★ Día D", () => showTab("diad")]
+};
+function renderInicio() {
+  const root = $("#tab-inicio"), days = ENS.daysLeft(), done = ENS.planDone(), nDone = ENS.PLAN.filter(p => done[p[0]]).length;
+  const task = ENS.nextTask(), last = ENS.last(), prof = store.get("profile", {});
+  const head = days > 1 ? `Faltan <b>${days}</b> días` : days === 1 ? "<b>Es mañana</b>" : days === 0 ? "<b>Hoy es el día</b>" : "<b>Presentación hecha</b>";
+  const verdict = last && last.voz && last.r ? { vfast: "muy rápido", fast: "algo rápido", ok: "buen ritmo", slow: "pausado" }[last.cls] : "";
+  let tlabel = "";
+  if (task) { const dt = new Date(task.d + "T12:00:00"); tlabel = task.today ? "Hoy toca" : `Próximo · ${dt.toLocaleDateString("es-ES", { weekday: "long", day: "numeric" })}`; }
   root.innerHTML = `
-    <div class="row sb">
-      <select id="jump" class="grow" aria-label="Ir a la diapositiva">
-        ${SLIDES.map((x, i) => `<option value="${i}" ${i === state.idx ? "selected" : ""}>${x.n}. ${esc(x.title)}</option>`).join("")}
-      </select>
+    <div class="card hero"><div class="meta">Martes 15 de diciembre · 10:35</div>
+      <div class="dd-big">${head}</div>
+      <div class="pbar"><i style="width:${Math.round(100 * nDone / ENS.PLAN.length)}%"></i></div>
+      <div class="meta">Plan de ensayo: ${nDone} de ${ENS.PLAN.length} días</div></div>
+    ${!(prof.name || "").trim() ? `<div class="card warnc"><b>Falta tu frase de presentación</b><div class="meta" style="margin:4px 0 8px">El guion dice «[Empleo] [Nombre Apellido]». Escríbelos una vez: se guardan solo en este móvil.</div><button class="btn primary" id="goProf">Escribirla</button></div>` : ""}
+    ${task ? `<div class="card today"><div class="row sb"><div class="sec" style="margin:0">${tlabel}</div>
+        <label class="donebox"><input type="checkbox" id="tDone" ${task.done ? "checked" : ""}> Hecho</label></div>
+      <div class="todo">${esc(task.text)}</div>
+      <div class="row" style="margin-top:10px">${task.act.map(a => `<button class="btn ${a === task.act[0] ? "primary" : ""}" data-act="${a}">${ACT[a][0]}</button>`).join("")}</div></div>` : ""}
+    <div class="tiles">
+      <button class="tile" data-act="prompter"><i>▶</i><b>Ensayar</b><small>Teleprompter con voz</small></button>
+      <button class="tile" data-act="audio"><i>🎧</i><b>Escuchar</b><small>Charla completa · ${mmss(DUR * 1000)}</small></button>
+      <button class="tile" data-act="mem"><i>🧠</i><b>Memorizar</b><small>Frases con huecos</small></button>
+      <button class="tile" data-act="preg"><i>❓</i><b>Preguntas</b><small>Simulacro de 30 s</small></button>
     </div>
+    ${last ? `<div class="card"><div class="row sb"><b>📊 Último ensayo</b><span class="meta">${ENS.fdate(last.at)}</span></div>
+      <div class="meta" style="margin-top:4px">${mmss(last.ms)} · diapositivas ${last.from}→${last.to} · ${last.voz ? (last.r ? `ritmo <b class="t-${last.cls}">${last.r} ppm (${verdict})</b>` : "sin voz detectada") : `Auto a ${last.wpm} ppm`}</div>
+      <button class="btn sm" id="goRep" style="margin-top:8px">Ver informe completo</button></div>` : ""}
+    <div class="meta" style="text-align:center;margin-top:14px">Tus ensayos, grabaciones y datos se guardan solo en este móvil.</div>`;
+  $$("[data-act]", root).forEach(b => b.onclick = () => ACT[b.dataset.act][1]());
+  const td = $("#tDone"); if (td) td.onchange = () => { ENS.setDone(task.d, td.checked); renderInicio(); };
+  const gp = $("#goProf"); if (gp) gp.onclick = () => showTab("ajustes");
+  const gr = $("#goRep"); if (gr) gr.onclick = () => showTab("prompter");
+}
+
+/* ---------- GUION: leer · escuchar · memorizar ---------- */
+function renderGuion() {
+  const root = $("#tab-guion");
+  root.innerHTML = seg("g", state.gMode, [["leer", "📄 Leer"], ["escuchar", "🎧 Escuchar"], ["memorizar", "🧠 Memorizar"]]) + `<div id="gBody" style="margin-top:10px"></div>`;
+  $$("[data-g]", root).forEach(b => b.onclick = () => { stopSpeak(); state.gMode = b.dataset.g; store.set("gMode", state.gMode); renderGuion(); });
+  ({ leer: renderLeer, escuchar: renderEscuchar, memorizar: renderMem })[state.gMode]($("#gBody"));
+  miniUI();
+}
+function renderLeer(root) {
+  const s = SLIDES[state.idx];
+  root.innerHTML = `
+    <select id="jump" class="sel" aria-label="Ir a la diapositiva">
+      ${SLIDES.map((x, i) => `<option value="${i}" ${i === state.idx ? "selected" : ""}>${x.n}. ${esc(x.title)}</option>`).join("")}
+    </select>
     <div class="card">
-      <div class="meta">${esc(s.block)} · ${s.min} min · desde ${hhmm(starts[state.idx])}
+      <div class="meta">${esc(s.block)} · ${s.min} min · a las ${hhmm(starts[state.idx])}
         ${s.mem ? '<span class="badge">DE MEMORIA</span>' : ""}${s.cut ? '<span class="badge cut">recortable</span>' : ""}</div>
-      <h2>Diapositiva ${s.n} — ${esc(s.title)}</h2>
-      ${state.view === "kw"
-        ? `<div class="kw">${esc(s.kw)}</div>`
-        : `<div class="script">${fmt(getText(state.idx))}</div>`}
+      <h2>${s.n}. ${esc(s.title)}</h2>
+      ${state.view === "kw" ? `<div class="kw">${esc(s.kw)}</div>` : `<div class="script">${fmt(getText(state.idx))}</div>`}
       ${state.showES ? `<div class="es">${esc(s.es)}</div>` : ""}
       ${s.tip ? `<div class="tip">${esc(s.tip)}</div>` : ""}
     </div>
     <div class="row">
       <div class="seg grow">
-        <button data-v="kw" class="${state.view === "kw" ? "on" : ""}">Palabras clave</button>
-        <button data-v="full" class="${state.view === "full" ? "on" : ""}">Texto completo</button>
-      </div>
-      <button class="btn ${state.showES ? "on" : ""}" id="es">ES</button>
-    </div>
+        <button data-v="full" class="${state.view === "full" ? "on" : ""}">Texto</button>
+        <button data-v="kw" class="${state.view === "kw" ? "on" : ""}">Palabras clave</button></div>
+      <button class="btn ${state.showES ? "on" : ""}" id="es">ES</button></div>
     <div class="row" style="margin-top:10px">
-      <button class="btn big" id="prev">◀</button>
-      <button class="btn big primary grow" id="say">🔊 Escuchar</button>
-      <button class="btn big" id="next">▶</button>
-    </div>
-    <div class="card"><label class="meta">Velocidad de la voz: <b id="rv">${state.rate.toFixed(2)}×</b></label>
-      <input type="range" id="rate" min="0.6" max="1.1" step="0.05" value="${state.rate}"></div>
-    <div class="meta">Las marcas <span class="pz">1s</span> <span class="pz p2">2s</span> <span class="pz p3">3s</span> son pausas: respira por la nariz en cada una.</div>`;
-  $("#jump").onchange = e => go(+e.target.value);
-  $$("[data-v]", root).forEach(b => b.onclick = () => { state.view = b.dataset.v; store.set("view", state.view); renderCharla(); });
-  $("#es").onclick = () => { state.showES = !state.showES; store.set("showES", state.showES); renderCharla(); };
-  $("#prev").onclick = () => go(state.idx - 1);
-  $("#next").onclick = () => go(state.idx + 1);
+      <button class="btn big" id="prev" aria-label="Anterior">◀</button>
+      <button class="btn big primary grow" id="say">🔊 Escuchar esta</button>
+      <button class="btn big" id="next" aria-label="Siguiente">▶</button></div>
+    <details class="card"><summary class="meta">Velocidad de la voz: <b id="rv">${state.rate.toFixed(2)}×</b></summary>
+      <input type="range" id="rate" min="0.6" max="1.1" step="0.05" value="${state.rate}"></details>
+    <div class="meta">Desliza a los lados para cambiar de diapositiva. Las marcas <span class="pz">1s</span> <span class="pz p2">2s</span> <span class="pz p3">3s</span> son pausas: respira en cada una.</div>`;
+  $("#jump").onchange = e => goSlide(+e.target.value);
+  $$("[data-v]", root).forEach(b => b.onclick = () => { state.view = b.dataset.v; store.set("view", state.view); renderLeer(root); });
+  $("#es").onclick = () => { state.showES = !state.showES; store.set("showES", state.showES); renderLeer(root); };
+  $("#prev").onclick = () => goSlide(state.idx - 1);
+  $("#next").onclick = () => goSlide(state.idx + 1);
   $("#say").onclick = () => speak(getText(state.idx));
   $("#rate").oninput = e => { state.rate = +e.target.value; store.set("rate", state.rate); $("#rv").textContent = state.rate.toFixed(2) + "×"; };
   tickClock();
 }
-function go(i) {
+function goSlide(i) {
   stopSpeak();
   state.idx = Math.min(Math.max(i, 0), SLIDES.length - 1);
   store.set("idx", state.idx);
-  renderCharla(); window.scrollTo(0, 0);
+  renderLeer($("#gBody")); window.scrollTo(0, 0);
 }
+const leyendo = () => state.tab === "guion" && state.gMode === "leer" && $("#gBody");
 let tx = null;
 document.addEventListener("touchstart", e => { tx = e.touches[0].clientX; }, { passive: true });
 document.addEventListener("touchend", e => {
-  if (tx === null || state.tab !== "charla") return;
+  if (tx === null || !leyendo()) return;
   const dx = e.changedTouches[0].clientX - tx; tx = null;
-  if (Math.abs(dx) > 90 && !/INPUT|SELECT/.test(e.target.tagName)) go(state.idx + (dx < 0 ? 1 : -1));
+  if (Math.abs(dx) > 90 && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) goSlide(state.idx + (dx < 0 ? 1 : -1));
 }, { passive: true });
 document.addEventListener("keydown", e => {
-  if (state.tab !== "charla" || /INPUT|SELECT/.test(e.target.tagName)) return;
-  if (e.key === "ArrowRight") go(state.idx + 1);
-  if (e.key === "ArrowLeft") go(state.idx - 1);
+  if (!leyendo() || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || location.hash === "#teleprompter") return;
+  if (e.key === "ArrowRight") goSlide(state.idx + 1);
+  if (e.key === "ArrowLeft") goSlide(state.idx - 1);
 });
 
-/* ---------- 2. MEMORIZAR (huecos progresivos) ---------- */
+async function renderEscuchar(root) {
+  if (!MK.length) { root.innerHTML = `<div class="card meta">Esta versión no trae audio.</div>`; return; }
+  if (!AU.url) {
+    root.innerHTML = `<div class="card"><b>🎧 Audio de la charla</b><div class="meta" style="margin-top:6px">Descifrando el audio (5 MB)…</div></div>`;
+    const ok = await audioLoad();
+    if (state.tab !== "guion" || state.gMode !== "escuchar") return;
+    if (!ok) { root.innerHTML = `<div class="card"><b>No se pudo cargar el audio.</b><div class="meta">La primera vez necesita conexión. Después queda guardado en el móvil.</div><button class="btn" id="auRetry" style="margin-top:8px">Reintentar</button></div>`; $("#auRetry").onclick = () => renderEscuchar(root); return; }
+  }
+  AU.lastCh = -1;
+  const rates = [[0.8, "0,8×"], [0.9, "0,9×"], [1, "1×"], [1.1, "1,1×"], [1.25, "1,25×"]];
+  root.innerHTML = `
+    <div class="card player">
+      <div id="auNow"></div>
+      <input type="range" id="auBar" min="0" max="1000" value="0" aria-label="Posición">
+      <div class="row sb meta"><span id="auTime">0:00</span><span>voz sintética en inglés británico</span></div>
+      <div class="ctl">
+        <button id="auPc" aria-label="Diapositiva anterior">⏮</button><button id="auB" aria-label="Atrás 10 segundos">↺10</button>
+        <button id="auPlay" class="main" aria-label="Reproducir">▶</button>
+        <button id="auF" aria-label="Adelante 10 segundos">10↻</button><button id="auNc" aria-label="Diapositiva siguiente">⏭</button></div>
+      <div class="meta" style="margin-top:10px">Velocidad</div>
+      <div class="seg">${rates.map(([v, l]) => `<button data-r="${v}" class="${state.auRate === v ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="chips" style="margin-top:10px">
+        <button class="chip-t ${AU.loop ? "on" : ""}" id="auLoop">🔁 Repetir esta diapositiva</button>
+        <button class="chip-t ${state.auText ? "on" : ""}" id="auTx">📝 Ver el texto</button></div>
+      <div id="auTxt" ${state.auText ? "" : "hidden"}></div>
+    </div>
+    <details class="card" id="auList"><summary><b>Capítulos</b> <span class="meta">una por diapositiva</span></summary>
+      ${MK.map(([n, t], i) => { const s = SLIDES[slideIdxOfN(n)]; return `<button class="golist" data-ch="${i}"><b>${n}</b> ${esc(s.title)}<small>${mmss(t * 1000)}</small></button>`; }).join("")}</details>
+    <div class="card meta">Para escucharlo andando o en el coche: dale a ▶ y bloquea el móvil; los controles salen en la pantalla de bloqueo. Repite en voz alta a la vez (shadowing).
+      Tu frase de presentación no está en el audio: esa la dices tú. <a href="${AU.url}" download="charla.mp3">⬇ Guardar MP3</a></div>`;
+  $("#auPlay").onclick = () => { if (AU.el.paused) AU.el.play().catch(() => toast("Toca de nuevo ▶")); else AU.el.pause(); };
+  $("#auB").onclick = () => { AU.el.currentTime = Math.max(0, AU.el.currentTime - 10); };
+  $("#auF").onclick = () => { AU.el.currentTime = Math.min((AU.el.duration || DUR) - 0.5, AU.el.currentTime + 10); };
+  $("#auPc").onclick = () => { const i = chapAt(AU.el.currentTime); seekChap(AU.el.currentTime - MK[i][1] < 3 ? i - 1 : i, !AU.el.paused); };
+  $("#auNc").onclick = () => seekChap(chapAt(AU.el.currentTime) + 1, !AU.el.paused);
+  const bar = $("#auBar");
+  bar.oninput = () => { bar.dragging = true; const d = AU.el.duration || DUR; $("#auTime").textContent = `${mmss(bar.value / 1000 * d * 1000)} / ${mmss(d * 1000)}`; };
+  bar.onchange = () => { const d = AU.el.duration || DUR; AU.el.currentTime = bar.value / 1000 * d; bar.dragging = false; if (AU.loop) AU.loopIdx = chapAt(AU.el.currentTime); };
+  $$("[data-r]", root).forEach(b => b.onclick = () => { state.auRate = +b.dataset.r; store.set("auRate", state.auRate); AU.el.playbackRate = state.auRate; $$("[data-r]", root).forEach(x => x.classList.toggle("on", x === b)); });
+  $("#auLoop").onclick = e => { AU.loop = !AU.loop; AU.loopIdx = chapAt(AU.el.currentTime); e.target.classList.toggle("on", AU.loop); toast(AU.loop ? "Repitiendo esta diapositiva" : "Sigue la charla completa"); };
+  $("#auTx").onclick = e => { state.auText = !state.auText; store.set("auText", state.auText); e.target.classList.toggle("on", state.auText); $("#auTxt").hidden = !state.auText; };
+  $$("[data-ch]", root).forEach(b => b.onclick = () => seekChap(+b.dataset.ch, true));
+  auUI();
+}
+
+/* memorizar: huecos progresivos */
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 let seed = Date.now() % 100000;
 function memItems() {
   const marked = SLIDES.filter(s => s.mem).map(s => ({ t: `Diap. ${s.n} — ${s.title}`, en: s.en.replace(/\*\*/g, "") }));
   const fr = CARDS.frases.map(c => ({ t: c.t, en: c.en }));
   const tr = CARDS.trans.map(c => ({ t: c.t, en: c.en }));
-  return [...fr, ...tr, ...marked];
+  return [...marked, ...fr, ...tr];
 }
-function renderMem() {
+function renderMem(root) {
   const items = memItems();
   state.memIdx = Math.min(state.memIdx, items.length - 1);
   const it = items[state.memIdx];
@@ -187,35 +366,75 @@ function renderMem() {
     if (hidden.has(i)) return `<span class="blank">${esc(t)}</span>`;
     return esc(t);
   }).join("");
-  $("#tab-memorizar").innerHTML = `
+  root.innerHTML = `
     <select id="mi" class="sel">${items.map((x, i) => `<option value="${i}" ${i === state.memIdx ? "selected" : ""}>${esc(x.t)}</option>`).join("")}</select>
     <div class="card"><div class="script">${html}</div></div>
     <div class="card">
-      <label class="meta">Palabras ocultas: <b id="hv">${state.hide}%</b> — toca un hueco para ver la palabra</label>
-      <input type="range" id="hide" min="0" max="100" step="25" value="${state.hide}">
-    </div>
+      <label class="meta">Palabras ocultas: <b id="hv">${state.hide}%</b> · toca un hueco para ver la palabra</label>
+      <input type="range" id="hide" min="0" max="100" step="25" value="${state.hide}"></div>
     <div class="row">
       <button class="btn grow" id="again">Otra ronda</button>
       <button class="btn grow" id="reveal">Mostrar todo</button>
-      <button class="btn primary grow" id="msay">🔊</button>
-    </div>
-    <div class="meta" style="margin-top:10px">Método: empieza en 0 %, súbelo de 25 en 25 y dilo en voz alta cada vez. Cuando te salga al 100 % sin fallar dos veces seguidas, está.</div>`;
-  $("#mi").onchange = e => { state.memIdx = +e.target.value; store.set("memIdx", state.memIdx); renderMem(); };
-  $("#hide").oninput = e => { state.hide = +e.target.value; store.set("hide", state.hide); renderMem(); };
-  $("#again").onclick = () => { seed = Math.floor(Math.random() * 1e6); renderMem(); };
-  $("#reveal").onclick = () => $$(".blank").forEach(b => b.classList.add("show"));
+      <button class="btn primary grow" id="msay">🔊</button></div>
+    <div class="meta" style="margin-top:10px">Método: empieza en 0 %, súbelo de 25 en 25 y dilo en voz alta cada vez. Cuando te salga al 100 % dos veces seguidas, está.</div>`;
+  $("#mi").onchange = e => { state.memIdx = +e.target.value; store.set("memIdx", state.memIdx); renderMem(root); };
+  $("#hide").oninput = e => { state.hide = +e.target.value; store.set("hide", state.hide); renderMem(root); };
+  $("#again").onclick = () => { seed = Math.floor(Math.random() * 1e6); renderMem(root); };
+  $("#reveal").onclick = () => $$(".blank", root).forEach(b => b.classList.add("show"));
   $("#msay").onclick = () => speak(it.en);
-  $$(".blank").forEach(b => b.onclick = () => b.classList.toggle("show"));
+  $$(".blank", root).forEach(b => b.onclick = () => b.classList.toggle("show"));
 }
 
-/* ---------- 3. PRONUNCIAR ---------- */
-function renderPron() {
+/* ---------- PRACTICAR: preguntas · rescate · pronunciación ---------- */
+let qi = store.get("qi", 0), qOpen = false, qT = 0, qLeft = 0;
+function qStop() { clearInterval(qT); qT = 0; }
+function renderPracticar() {
+  const root = $("#tab-practicar");
+  root.innerHTML = seg("p", state.pMode, [["preguntas", "❓ Preguntas"], ["rescate", "🛟 Rescate"], ["pron", "🗣 Pronunciar"]]) + `<div id="pBody" style="margin-top:10px"></div>`;
+  $$("[data-p]", root).forEach(b => b.onclick = () => { stopSpeak(); qStop(); state.pMode = b.dataset.p; store.set("pMode", state.pMode); renderPracticar(); });
+  ({ preguntas: renderPreg, rescate: renderResc, pron: renderPron })[state.pMode]($("#pBody"));
+}
+function renderPreg(root) {
+  const N = CARDS.preguntas.length, c = CARDS.preguntas[qi % N];
+  root.innerHTML = `
+    <div class="card"><div class="meta">Pregunta ${qi % N + 1} de ${N}</div><div class="kw" style="margin-top:4px">${esc(c.q)}</div>
+      <div class="qtimer" id="qTm" ${qT ? "" : "hidden"}></div>
+      ${qOpen ? `<div class="ans"><div class="meta">Respuesta modelo</div><div class="script" style="font-size:20px">${esc(c.a)}</div></div>` : ""}</div>
+    <button class="btn big primary" id="qSim" style="width:100%">${qT ? "■ Parar" : "⏱ Simulacro: responde en 30 s"}</button>
+    <div class="row" style="margin-top:8px">
+      <button class="btn grow" id="qs">🔊 Pregunta</button>
+      <button class="btn grow" id="qo">${qOpen ? "Ocultar" : "Ver respuesta"}</button>
+      <button class="btn grow" id="qa">🔊 Respuesta</button></div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn big grow" id="qn">Siguiente ▶</button><button class="btn big" id="qr" aria-label="Al azar">🎲</button></div>
+    <div class="meta" style="margin-top:10px">Simulacro: oyes la pregunta, respondes en voz alta antes de que acabe el tiempo y luego comparas. Respuestas cortas: idea principal y un dato.${window.QNOTE ? " " + esc(window.QNOTE) : ""}</div>`;
+  const draw = () => { const el = $("#qTm"); if (el) { el.hidden = !qT; el.textContent = qLeft; el.className = "qtimer" + (qLeft <= 5 ? " end" : ""); } };
+  $("#qSim").onclick = () => {
+    if (qT) { qStop(); renderPreg(root); return; }
+    qOpen = false; renderPreg(root); speak(c.q); qLeft = 30;
+    qT = setInterval(() => { qLeft--; draw(); if (qLeft <= 0) { qStop(); try { navigator.vibrate && navigator.vibrate([120, 80, 120]); } catch (e) {} qOpen = true; renderPreg(root); toast("Tiempo. Compara con la respuesta modelo."); } }, 1000);
+    renderPreg(root); draw();
+  };
+  $("#qs").onclick = () => speak(c.q);
+  $("#qa").onclick = () => speak(c.a);
+  $("#qo").onclick = () => { qOpen = !qOpen; renderPreg(root); };
+  const next = i => { qStop(); stopSpeak(); qi = i; store.set("qi", qi); qOpen = false; renderPreg(root); };
+  $("#qn").onclick = () => next(qi + 1);
+  $("#qr").onclick = () => { let k; do { k = Math.floor(Math.random() * N); } while (N > 1 && k === qi % N); next(k); };
+  draw();
+}
+function renderResc(root) {
+  root.innerHTML = `<div class="meta" style="margin-bottom:6px">Si te pierdes, respira y di una de estas. Apréndete al menos las tres primeras.</div><div class="card">${CARDS.rescate.map((c, i) => `
+    <div class="item"><div><span class="meta">${esc(c.t)}</span><br><b style="font-size:19px">${esc(c.en.split("\n")[0])}</b>${c.en.includes("\n") ? `<div class="meta">${esc(c.en.split("\n").slice(1).join(" "))}</div>` : ""}</div>
+    <button class="say" data-r="${i}" aria-label="Escuchar">🔊</button></div>`).join("")}</div>`;
+  $$("[data-r]", root).forEach(b => b.onclick = () => speak(CARDS.rescate[+b.dataset.r].en.split("\n")[0]));
+}
+function renderPron(root) {
   const all = [...CARDS.nums.map(c => ({ ...c, num: true })), ...CARDS.pron];
-  $("#tab-pronunciar").innerHTML = `
+  root.innerHTML = `
     <div class="row">
       <input type="search" id="q" class="grow" placeholder="Buscar palabra…" autocomplete="off">
-      <button class="btn ${state.pronHide ? "on" : ""}" id="ph">Autotest</button>
-    </div>
+      <button class="btn ${state.pronHide ? "on" : ""}" id="ph">Autotest</button></div>
     <div class="meta" style="margin:6px 0">Dilo en voz alta y toca para comprobar. «Autotest» difumina la pronunciación.</div>
     <div class="card" id="plist"></div>`;
   const list = $("#plist");
@@ -225,86 +444,53 @@ function renderPron() {
     list.innerHTML = rows.map((c, i) => `
       <div class="item">
         <div><b>${esc(c.en)}</b>${c.num ? ' <span class="badge">cifra</span>' : ""}
-          <div class="${state.pronHide ? "pron" : ""}" data-i="${i}">${c.num ? c.es.replace(/\n/g, "<br>") : esc(c.es)}</div></div>
-        <button class="say" data-s="${i}" aria-label="Escuchar">🔊</button>
-      </div>`).join("") || '<div class="meta">Sin resultados.</div>';
+          <div class="${state.pronHide ? "pron" : ""}">${c.num ? esc(c.es).replace(/\n/g, "<br>") : esc(c.es)}</div></div>
+        <button class="say" data-s="${i}" aria-label="Escuchar">🔊</button></div>`).join("") || '<div class="meta">Sin resultados.</div>';
     $$(".pron", list).forEach(p => p.onclick = () => p.classList.toggle("open"));
-    $$("[data-s]", list).forEach(b => b.onclick = () => {
-      const c = rows[+b.dataset.s];
-      speak(c.num ? c.es.split("\n")[0].replace(/<br>.*/, "") : c.en);
-    });
+    $$("[data-s]", list).forEach(b => b.onclick = () => { const c = rows[+b.dataset.s]; speak(c.num ? c.es.split("\n")[0].replace(/«.*»/, "") : c.en); });
   }
   $("#q").oninput = e => draw(e.target.value);
-  $("#ph").onclick = () => { state.pronHide = !state.pronHide; store.set("pronHide", state.pronHide); renderPron(); };
+  $("#ph").onclick = () => { state.pronHide = !state.pronHide; store.set("pronHide", state.pronHide); renderPron(root); };
   draw("");
 }
 
-/* ---------- 4. PREGUNTAS Y FRASES DE RESCATE ---------- */
-let qi = 0, qOpen = false;
-function renderPreg() {
-  const root = $("#tab-preguntas");
-  const head = `<div class="seg" style="margin-bottom:10px">
-      <button data-m="preguntas" class="${state.qMode === "preguntas" ? "on" : ""}">Preguntas</button>
-      <button data-m="rescate" class="${state.qMode === "rescate" ? "on" : ""}">Frases de rescate</button></div>`;
-  if (state.qMode === "preguntas") {
-    const c = CARDS.preguntas[qi % CARDS.preguntas.length];
-    root.innerHTML = head + `
-      <div class="meta">Escucha la pregunta, responde en voz alta y luego compara.</div>
-      <div class="card"><div class="kw">${esc(c.q)}</div>
-        ${qOpen ? `<div class="script" style="margin-top:12px;font-size:20px">${esc(c.a)}</div>` : ""}</div>
-      <div class="row">
-        <button class="btn big" id="qs">🔊 Pregunta</button>
-        <button class="btn big grow ${qOpen ? "" : "primary"}" id="qo">${qOpen ? "Ocultar" : "Ver respuesta"}</button>
-        <button class="btn big" id="qa" ${qOpen ? "" : ""}>🔊 Resp.</button>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <button class="btn big grow" id="qn">Otra pregunta ▶</button>
-        <button class="btn big" id="qr">🎲</button>
-      </div>
-      <div class="meta" style="margin-top:10px">Pregunta ${qi % CARDS.preguntas.length + 1} de ${CARDS.preguntas.length}.${window.QNOTE ? " " + window.QNOTE : ""}</div>`;
-    $("#qs").onclick = () => speak(c.q);
-    $("#qa").onclick = () => speak(c.a);
-    $("#qo").onclick = () => { qOpen = !qOpen; renderPreg(); };
-    $("#qn").onclick = () => { qi++; qOpen = false; stopSpeak(); renderPreg(); };
-    $("#qr").onclick = () => { qi = Math.floor(Math.random() * CARDS.preguntas.length); qOpen = false; stopSpeak(); renderPreg(); };
-  } else {
-    root.innerHTML = head + `<div class="card">${CARDS.rescate.map((c, i) => `
-      <div class="item"><div><span class="meta">${esc(c.t)}</span><br><b style="font-size:19px">${esc(c.en)}</b></div>
-      <button class="say" data-r="${i}">🔊</button></div>`).join("")}</div>`;
-    $$("[data-r]", root).forEach(b => b.onclick = () => speak(CARDS.rescate[+b.dataset.r].en));
-  }
-  $$("[data-m]", root).forEach(b => b.onclick = () => { state.qMode = b.dataset.m; store.set("qMode", state.qMode); renderPreg(); });
-}
+/* ---------- DÍA D ---------- */
+function renderDiaD() { ENS.diaD($("#tab-diad"), renderClock); }
 
-/* ---------- 5. RELOJ ---------- */
-function renderReloj() {
-  const blocks = [];
-  SLIDES.forEach((s, i) => { if (!blocks.length || blocks[blocks.length - 1].name !== s.block) blocks.push({ name: s.block, i, from: starts[i], mins: 0 }); blocks[blocks.length - 1].mins += s.min; });
-  $("#tab-reloj").innerHTML = `
-    <div class="card">
-      <div class="timer" id="bigtimer">${mmss(elapsed())}</div>
-      <div class="row">
-        <button class="btn big primary grow" id="tgo">${timer.running ? "Pausar" : (elapsed() > 0 ? "Continuar" : "Empezar")}</button>
-        <button class="btn big" id="trs">Reiniciar</button>
-      </div>
-      <div class="meta" style="margin-top:8px">Arranca el reloj al empezar la apertura. Arriba verás cuánto vas por delante o por detrás del plan en la diapositiva actual.</div>
-    </div>
-    <div class="card"><table>
-      <tr><th>Bloque</th><th>Diap.</th><th>Debes llegar</th><th>Min</th></tr>
-      ${blocks.map(b => `<tr><td>${esc(b.name)}</td><td>${SLIDES[b.i].n}</td><td>${hhmm(b.from)} <span class="meta">(${mmss(b.from * 60000)})</span></td><td>${b.mins}</td></tr>`).join("")}
-    </table>
-    <div class="meta" style="margin-top:8px">Plan: ${TOTAL} min de charla en una franja de 50. Colchón: ${(50 - TOTAL).toFixed(1)} min para preguntas, bienvenida y proyector.</div></div>
-    <div class="card"><b>Franja de 50 min</b><div class="meta">Las notas originales dan unos ${Math.round(TOTAL)} min de charla leída. El resto de la franja queda para preguntas de la delegación y para ir más despacio en las diapositivas con imagen.</div></div>`;
-  $("#tgo").onclick = () => {
-    if (timer.running) { timer.acc += Date.now() - timer.start; timer.running = false; }
-    else { timer.start = Date.now(); timer.running = true; }
-    saveTimer(); renderReloj(); tickClock();
+/* ---------- AJUSTES ---------- */
+function renderAjustes() {
+  const root = $("#tab-ajustes"), p = store.get("profile", {});
+  root.innerHTML = `
+    <button class="btn" id="ajBack">← Volver</button>
+    <div class="card"><b>👤 Tu frase de presentación</b>
+      <div class="meta" style="margin:4px 0 10px">Se guarda solo en este móvil. No está en GitHub ni en el archivo cifrado. Escríbelo en inglés, tal como lo vas a decir.</div>
+      <label class="fl">Empleo<input id="pfR" value="${esc(p.rank || "")}" placeholder="p. ej. Captain" autocomplete="off"></label>
+      <label class="fl">Nombre y apellido<input id="pfN" value="${esc(p.name || "")}" placeholder="p. ej. Ana García" autocomplete="off"></label>
+      <label class="fl">Cargo, con «a» o «an» delante<input id="pfC" value="${esc(p.role || "")}" placeholder="p. ej. an operations officer" autocomplete="off"></label>
+      <div class="preview" id="pfPrev"></div>
+      <div class="row" style="margin-top:10px"><button class="btn primary grow" id="pfSave">Guardar</button><button class="btn" id="pfDel">Borrar</button></div></div>
+    <div class="card"><b>🔒 Seguridad y datos</b>
+      <div class="meta" style="margin:4px 0 10px">El guion y el audio van cifrados (AES-256). Tus ensayos, grabaciones, plan y frase personal están solo en este móvil.</div>
+      <button class="btn" id="ajForget" style="width:100%">Pedir la contraseña al abrir</button>
+      <button class="btn" id="ajWipe" style="width:100%;margin-top:8px">Borrar mis ensayos, grabaciones y plan</button></div>
+    <div class="card meta">Versión ${esc(window.APPV || "")} · funciona sin conexión después de la primera carga.</div>`;
+  const val = () => ({ rank: $("#pfR").value.trim(), name: $("#pfN").value.trim(), role: $("#pfC").value.trim() });
+  const prev = () => { const v = val(); const who = [v.rank, v.name].filter(Boolean).join(" ") || "[Empleo] [Nombre Apellido]"; $("#pfPrev").innerHTML = `«I am <b>${esc(who)}</b>. I am <b>${esc(v.role || "[cargo]")}</b>, and I also contribute to the doctrine section on drones.»`; };
+  ["#pfR", "#pfN", "#pfC"].forEach(s => $(s).oninput = prev); prev();
+  $("#ajBack").onclick = () => showTab(state.back || "inicio");
+  $("#pfSave").onclick = () => { store.set("profile", val()); window.__reprofile && window.__reprofile(); toast("Guardado. Ya sale en el guion."); };
+  $("#pfDel").onclick = () => { store.set("profile", null); window.__reprofile && window.__reprofile(); renderAjustes(); toast("Borrado."); };
+  $("#ajForget").onclick = () => { window.forgetPass && window.forgetPass(); toast("La próxima vez te pedirá la contraseña."); };
+  const w = $("#ajWipe");
+  w.onclick = () => {
+    if (!w.dataset.sure) { w.dataset.sure = 1; w.textContent = "Pulsa otra vez para borrarlo todo"; return; }
+    ["pthist", "ptlast", "dd.plan", "dd.chk", "timer"].forEach(k => store.set(k, null));
+    try { indexedDB.deleteDatabase("ensayo"); } catch (e) {}
+    timer.running = false; timer.acc = 0; tickClock();
+    w.textContent = "Borrado"; w.disabled = true; toast("Datos de ensayo borrados.");
   };
-  $("#trs").onclick = () => { timer.running = false; timer.acc = 0; saveTimer(); renderReloj(); tickClock(); };
 }
 
 /* ---------- arranque y modo sin conexión ---------- */
 showTab(state.tab);
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
-}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

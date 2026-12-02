@@ -24,37 +24,43 @@
     <label class="rem"><input id="lrem" type="checkbox"> Recordar en este dispositivo</label>
     <button id="lbtn" class="btn big primary" type="submit">Abrir</button>
     <div id="lmsg" class="meta" aria-live="polite"></div>
-    <div class="meta" style="opacity:.6">Versión 6 · informe de ensayo · grabadora · día D</div>
+    <div class="meta" style="opacity:.6">Versión 7 · definitiva</div>
   </form>
 </div>
 <div id="app" hidden>
 <header id="top">
   <div id="brand">Teleprompter</div>
-  <div id="clock" class="chip" aria-live="off">⏱ 0:00</div>
+  <div class="row" style="gap:6px;flex-wrap:nowrap">
+    <div id="clock" class="chip" hidden aria-live="off"></div>
+    <button id="gear" class="gear" aria-label="Ajustes">⚙</button>
+  </div>
 </header>
 
 <main>
-  <section id="tab-charla" class="tab"></section>
+  <section id="tab-inicio" class="tab"></section>
   <section id="tab-prompter" class="tab" hidden></section>
-  <section id="tab-memorizar" class="tab" hidden></section>
-  <section id="tab-pronunciar" class="tab" hidden></section>
-  <section id="tab-preguntas" class="tab" hidden></section>
-  <section id="tab-reloj" class="tab" hidden></section>
+  <section id="tab-guion" class="tab" hidden></section>
+  <section id="tab-practicar" class="tab" hidden></section>
   <section id="tab-diad" class="tab" hidden></section>
+  <section id="tab-ajustes" class="tab" hidden></section>
 </main>
 
+<div id="mini" hidden>
+  <button id="miniPlay" aria-label="Reproducir o pausar">▶</button>
+  <div id="miniT" class="grow"></div>
+  <button id="miniGo" aria-label="Abrir el audio">↗</button>
+</div>
+
 <nav id="nav">
-  <button data-tab="prompter" class="on">Prompter</button>
-  <button data-tab="charla">Charla</button>
-  <button data-tab="memorizar">Memorizar</button>
-  <button data-tab="pronunciar">Pronunciar</button>
-  <button data-tab="preguntas">Preguntas</button>
-  <button data-tab="reloj">Reloj</button>
-  <button data-tab="diad">Día D</button>
+  <button data-tab="inicio" class="on"><i>⌂</i>Inicio</button>
+  <button data-tab="prompter"><i>▶</i>Ensayar</button>
+  <button data-tab="guion"><i>☰</i>Guion</button>
+  <button data-tab="practicar"><i>?</i>Practicar</button>
+  <button data-tab="diad"><i>★</i>Día D</button>
 </nav>
 
 </div>
-<script src="data.enc.js?v=6"></script>
-<script src="boot.js?v=6"></script>
+<script src="data.enc.js?v=7"></script>
+<script src="boot.js?v=7"></script>
 </body>
 </html>

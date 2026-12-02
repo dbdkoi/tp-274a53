@@ -1,25 +1,52 @@
 "use strict";
 /* Pantalla de contraseña: descifra el contenido (AES-GCM, PBKDF2) en este dispositivo y arranca la app. */
 (function () {
+  const V = "7";
   const $ = s => document.querySelector(s);
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const KEY = "tp.k";
+  let RAW = null;
   async function decrypt(pass) {
     const E = window.ENC, enc = new TextEncoder();
     const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
     const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b64(E.s), iterations: E.it, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
     const buf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(E.i) }, key, b64(E.c));
+    window.__AK = key; // solo en memoria, para descifrar el audio
     return JSON.parse(new TextDecoder().decode(buf));
   }
+  /* Tu frase de presentación: se guarda solo en este dispositivo y se inserta al abrir. */
+  function profile() { try { return JSON.parse(localStorage.getItem("pres.profile")) || {}; } catch (e) { return {}; } }
+  function personalize(obj) {
+    const p = profile();
+    const who = [p.rank, p.name].map(x => (x || "").trim()).filter(Boolean).join(" ") || "[Empleo] [Nombre Apellido]";
+    const role = (p.role || "").trim() || "[cargo]";
+    return JSON.parse(JSON.stringify(obj), (k, v) => typeof v === "string" ? v.replace(/\{RANK\} \{NAME\}/g, who).replace(/\{ROLE\}/g, role) : v);
+  }
+  window.__reprofile = () => {
+    if (!RAW) return;
+    const d = personalize(RAW);
+    d.SLIDES.forEach((s, i) => Object.assign(window.SLIDES[i], s));
+    Object.keys(d.CARDS).forEach(k => { const a = window.CARDS[k]; if (Array.isArray(a)) a.splice(0, a.length, ...d.CARDS[k]); });
+  };
+  window.getAudio = async () => {
+    const r = await fetch("audio.enc?v=" + V); if (!r.ok) throw new Error("audio " + r.status);
+    const ab = await r.arrayBuffer();
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(ab.slice(0, 12)) }, window.__AK, ab.slice(12));
+    return new Blob([pt], { type: "audio/mpeg" });
+  };
+  window.forgetPass = () => { try { localStorage.removeItem(KEY); } catch (e) {} };
   function load(src) { return new Promise((ok, ko) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.body.appendChild(s); }); }
   async function start(data) {
-    window.SLIDES = data.SLIDES; window.CARDS = data.CARDS; window.TTS = data.TTS; window.QNOTE = data.QNOTE;
-    $("#brand").textContent = data.brand || "Teleprompter";
+    RAW = data;
+    const d = personalize(data);
+    window.SLIDES = d.SLIDES; window.CARDS = d.CARDS; window.TTS = d.TTS; window.QNOTE = d.QNOTE; window.AUDIO = d.AUDIO || null;
+    window.APPV = V;
+    $("#brand").textContent = d.brand || "Teleprompter";
     $("#lock").hidden = true; $("#app").hidden = false;
-    window.APPV = "6"; await load("ensayo.js?v=6"); await load("prompter.js?v=6"); await load("app.js?v=6");
+    await load("ensayo.js?v=" + V); await load("prompter.js?v=" + V); await load("app.js?v=" + V);
   }
   async function attempt(pass, remember, silent) {
-    const msg = $("#lmsg"); msg.textContent = silent ? "" : "Descifrando…";
+    const msg = $("#lmsg"); msg.textContent = silent ? "Abriendo…" : "Descifrando…";
     try {
       if (!(window.crypto && crypto.subtle)) { msg.textContent = "Este navegador no permite descifrar (hace falta HTTPS)."; return; }
       const data = await decrypt(pass.trim().toLowerCase());

@@ -175,19 +175,19 @@ function addSession(sess) { const h = ls.get("pthist", []); h.unshift(sess); ls.
 /* ---------- pestaña Día D ---------- */
 const DDAY = new Date(2026, 11, 15, 10, 35);
 const PLAN = [
-  ["2026-12-03", "Escucha el audio entero dos veces. Repite en voz alta la apertura (diap. 1) hasta decirla sin mirar."],
-  ["2026-12-04", "Audio paseando o en el coche, repitiendo a la vez (shadowing). Pestaña Pronunciar: cifras y siglas."],
-  ["2026-12-05", "Memoriza el cierre (diap. 32). Teleprompter Auto a 110 ppm, en voz alta, primera mitad."],
-  ["2026-12-06", "Día suave: escucha el audio una vez, sin hablar. Repasa las palabras clave."],
-  ["2026-12-07", "Shadowing de la segunda mitad. Memorizar: tarjetas con huecos de las diapositivas clave."],
-  ["2026-12-08", "Teleprompter «Sigue mi voz», de pie, charla completa, con ⏺ grabación. Mira el informe."],
-  ["2026-12-09", "Escucha tu grabación. Repite solo las diapositivas que el informe marca en naranja o rojo."],
-  ["2026-12-10", "Pasada completa con voz y grábate en vídeo con la cámara. Revisa ritmo, pausas y mirada a la sala."],
-  ["2026-12-11", "Preguntas: 6 al azar, respondidas en voz alta en 30 s. Frases de rescate de memoria."],
-  ["2026-12-12", "Simulación real: presentación en pantalla, mando, de pie y con reloj. Que un compañero te pregunte."],
-  ["2026-12-13", "Pasada cronometrada completa con ⏺. Compara el informe con el del día 8."],
-  ["2026-12-14", "Víspera: una pasada ligera. Modo escenario, comprobación sin conexión y la bolsa preparada."],
-  ["2026-12-15", "Día D. Respiración de 1 minuto antes de salir. Los primeros 20 segundos, más despacio de lo que crees."]
+  ["2026-12-03", "Escucha el audio entero dos veces. Repite en voz alta la apertura (diap. 1) hasta decirla sin mirar.", ["audio", "leer"]],
+  ["2026-12-04", "Audio paseando o en el coche, repitiendo a la vez (shadowing). Practicar → Pronunciación: cifras y siglas.", ["audio", "pron"]],
+  ["2026-12-05", "Memoriza el cierre (diap. 32). Teleprompter en Auto a 110 ppm, en voz alta, primera mitad.", ["mem", "prompter"]],
+  ["2026-12-06", "Día suave: escucha el audio una vez, sin hablar. Repasa las palabras clave.", ["audio", "leer"]],
+  ["2026-12-07", "Shadowing de la segunda mitad. Memorizar: huecos de las frases clave.", ["audio", "mem"]],
+  ["2026-12-08", "Teleprompter «Sigue mi voz», de pie, charla completa, con ⏺ grabación. Mira el informe.", ["prompter"]],
+  ["2026-12-09", "Escucha tu grabación. Repite solo las diapositivas que el informe marca en naranja o rojo.", ["prompter"]],
+  ["2026-12-10", "Pasada completa con voz y grábate en vídeo con la cámara. Revisa ritmo, pausas y mirada a la sala.", ["prompter"]],
+  ["2026-12-11", "Preguntas: 6 al azar, respondidas en voz alta en 30 s. Frases de rescate de memoria.", ["preg", "resc"]],
+  ["2026-12-12", "Simulación real: presentación en pantalla, mando, de pie y con cronómetro. Que un compañero te pregunte.", ["stage", "clock"]],
+  ["2026-12-13", "Pasada cronometrada completa con ⏺. Compara el informe con el del día 8.", ["prompter"]],
+  ["2026-12-14", "Víspera: una pasada ligera. Modo escenario, comprobación sin conexión y la bolsa preparada.", ["stage", "diad"]],
+  ["2026-12-15", "Día D. Respiración de 1 minuto antes de salir. Los primeros 20 segundos, más despacio de lo que crees.", ["diad"]]
 ];
 const CHECK = [
   "Llegar 30 min antes y ver el salón",
@@ -218,69 +218,87 @@ function breath(root) {
     breathT = setTimeout(step, ms);
   })();
 }
+const OPT = () => ["audio.enc?v=" + (window.APPV || "")];
 const NEED = () => ["./", "style.css", "manifest.webmanifest", "icon.svg"].concat(["data.enc.js", "boot.js", "ensayo.js", "prompter.js", "app.js"].map(f => f + "?v=" + (window.APPV || "")));
 async function offline(root, warm) {
   const out = $("#offR", root); out.innerHTML = "<div class='meta'>Comprobando…</div>";
   if (!("caches" in window) || !("serviceWorker" in navigator)) { out.innerHTML = "<div class='tipline'>Este navegador no guarda la app para usarla sin conexión. Ten el guion impreso.</div>"; return; }
   if (warm) {
-    for (const f of NEED()) { try { await fetch(f, { cache: "reload" }); } catch (e) {} }
+    for (const f of NEED().concat(OPT())) { try { await fetch(f, { cache: "reload" }); } catch (e) {} }
     try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
     await new Promise(r => setTimeout(r, 700));
   }
   const res = [];
   for (const f of NEED()) { let hit = null; try { hit = await caches.match(new URL(f, location.href).href); } catch (e) {} res.push([f.replace(/\?v=.*/, ""), !!hit]); }
-  const ctrl = !!navigator.serviceWorker.controller, allOk = ctrl && res.every(x => x[1]);
+  for (const f of OPT()) { let hit = null; try { hit = await caches.match(new URL(f, location.href).href); } catch (e) {} res.push(["audio (opcional)", !!hit, true]); }
+  const ctrl = !!navigator.serviceWorker.controller, allOk = ctrl && res.every(x => x[1] || x[2]);
   let persist = null; try { if (navigator.storage && navigator.storage.persisted) persist = await navigator.storage.persisted(); } catch (e) {}
   out.innerHTML = `<div class="tipline">${allOk ? "<b class='t-ok'>✓ Lista para funcionar sin internet.</b> Ábrela una vez el día D antes de entrar y déjala desbloqueada." : "<b class='t-fast'>Aún no está lista sin conexión.</b> Con internet, pulsa «Preparar» y vuelve a comprobar."}</div>
-    <div class="chips" style="margin-top:6px">${res.map(([f, ok]) => `<span class="chip-s ${ok ? "ok" : "ko"}">${ok ? "✓" : "✗"} ${esc(f === "./" ? "página" : f)}</span>`).join("")}<span class="chip-s ${ctrl ? "ok" : "ko"}">${ctrl ? "✓" : "✗"} modo sin conexión activo</span>${persist === null ? "" : `<span class="chip-s ${persist ? "ok" : ""}">${persist ? "✓ protegida del borrado" : "· almacenamiento normal"}</span>`}</div>`;
+    <div class="chips" style="margin-top:6px">${res.map(([f, ok, opt]) => `<span class="chip-s ${ok ? "ok" : opt ? "" : "ko"}">${ok ? "✓" : "✗"} ${esc(f === "./" ? "página" : f)}</span>`).join("")}<span class="chip-s ${ctrl ? "ok" : "ko"}">${ctrl ? "✓" : "✗"} modo sin conexión activo</span>${persist === null ? "" : `<span class="chip-s ${persist ? "ok" : ""}">${persist ? "✓ protegida del borrado" : "· almacenamiento normal"}</span>`}</div>`;
 }
-function diaD(root) {
+function diaD(root, extra) {
   if (!root) return;
   stopBreath();
-  const now = new Date(), today = dkey(now);
-  const days = Math.ceil((new Date(DDAY.getFullYear(), DDAY.getMonth(), DDAY.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  const today = dkey(new Date()), days = daysLeft();
   const done = ls.get("dd.plan", {}), chk = ls.get("dd.chk", {});
   const head = days > 1 ? `Faltan <b>${days} días</b>` : days === 1 ? "<b>Es mañana</b>" : days === 0 ? "<b>Hoy es el día</b>" : "Presentación hecha";
   const nDone = PLAN.filter(p => done[p[0]]).length, nChk = CHECK.filter((_, i) => chk[i]).length;
   const resc = (window.CARDS && window.CARDS.rescate || []).slice(0, 4);
   root.innerHTML = `
-    <div class="card dd-hero"><div class="meta">Martes 15 de diciembre · 10:35</div><div class="dd-big">${head}</div>
-      <div class="pbar"><i style="width:${Math.round(100 * nDone / PLAN.length)}%"></i></div><div class="meta">Plan: ${nDone} de ${PLAN.length} días hechos</div></div>
+    <div class="card dd-hero"><div class="meta">Martes 15 de diciembre · 10:35</div><div class="dd-big">${head}</div></div>
 
-    <div class="card"><b>▶ Modo escenario</b>
-      <div class="meta" style="margin:4px 0 10px">Teleprompter con fondo negro, letra grande, pantalla completa y sin cuenta atrás, con la charla entera desde la diapositiva 1. Usa el mismo ajuste en el último ensayo y el día D.</div>
+    <div class="card"><div class="sec">1 · Ensayo final</div><b>▶ Modo escenario</b>
+      <div class="meta" style="margin:4px 0 10px">Fondo negro, letra grande, pantalla completa, sin cuenta atrás y la charla entera desde la diapositiva 1. Úsalo en los últimos ensayos y el día D.</div>
       <button class="btn big primary" id="ddStage" style="width:100%">Abrir en modo escenario</button></div>
 
-    <details class="card" ${days <= 13 && days >= 0 ? "open" : ""}><summary><b>🗓 Plan de ensayo</b></summary>
-      ${PLAN.map(([d, t]) => { const dt = new Date(d + "T12:00:00"), past = d < today, isT = d === today;
-        return `<label class="plan${isT ? " today" : ""}${past && !done[d] ? " miss" : ""}"><input type="checkbox" data-p="${d}" ${done[d] ? "checked" : ""}>
-        <span><b>${dt.toLocaleDateString("es-ES", { weekday: "short", day: "numeric" })}${isT ? " · hoy" : ""}</b><br>${esc(t)}</span></label>`; }).join("")}
-    </details>
+    <div class="card"><div class="sec">2 · En la sala</div><b>⏱ Cronómetro de sala</b>
+      <div class="meta" style="margin-top:4px">Arráncalo al decir «Good morning». Arriba verás si vas por delante o por detrás del plan.</div>
+      <div id="ddClock"></div></div>
 
-    <details class="card" ${days <= 1 ? "open" : ""}><summary><b>✅ Lista del día D</b> <span class="meta">${nChk}/${CHECK.length}</span></summary>
+    <details class="card" ${days <= 1 ? "open" : ""}><summary><div class="sec">3 · Antes de salir de casa y al llegar</div><b>✅ Lista del día D</b> <span class="meta">${nChk}/${CHECK.length}</span></summary>
       ${CHECK.map((t, i) => `<label class="plan"><input type="checkbox" data-c="${i}" ${chk[i] ? "checked" : ""}><span>${esc(t)}</span></label>`).join("")}
       <button class="btn sm" id="ddRst" style="margin-top:8px">Desmarcar todo</button></details>
 
-    <div class="card"><b>📶 ¿Funciona sin internet?</b>
+    <div class="card"><div class="sec">4 · Sin cobertura</div><b>📶 ¿Funciona sin internet?</b>
       <div class="meta" style="margin:4px 0 8px">En un salón oficial puede no haber cobertura. Comprueba que todo está guardado en el móvil.</div>
       <div class="row"><button class="btn primary" id="ddOff">Comprobar</button><button class="btn" id="ddWarm">Preparar</button></div>
       <div id="offR" style="margin-top:8px"></div></div>
 
-    <div class="card"><b>🫁 Respiración antes de salir</b>
-      <div class="meta" style="margin-top:4px">Un minuto: 4 s dentro, 2 s mantén, 6 s fuera. Baja el pulso y la velocidad al hablar.</div>
+    <div class="card"><div class="sec">5 · Un minuto antes</div><b>🫁 Respiración</b>
+      <div class="meta" style="margin-top:4px">4 s dentro, 2 s mantén, 6 s fuera. Baja el pulso y la velocidad al hablar.</div>
       <div class="breath"><div class="brc" id="brC"></div><div class="brt" id="brT">Listo</div></div>
       <button class="btn big" id="brB" style="width:100%">▶ Respirar 1 minuto</button></div>
 
-    ${resc.length ? `<div class="card"><b>🛟 Si te bloqueas</b>${resc.map(c => `<div class="item"><div><span class="meta">${esc(c.t)}</span><br><b style="font-size:18px">${esc(c.en.split("\n")[0])}</b></div></div>`).join("")}
-      <div class="meta" style="margin-top:6px">Respira, di la frase y sigue. Nadie lo nota tanto como tú.</div></div>` : ""}`;
-  $$("[data-p]", root).forEach(x => x.onchange = () => { const o = ls.get("dd.plan", {}); if (x.checked) o[x.dataset.p] = 1; else delete o[x.dataset.p]; ls.set("dd.plan", o); diaD(root); });
-  $$("[data-c]", root).forEach(x => x.onchange = () => { const o = ls.get("dd.chk", {}); if (x.checked) o[x.dataset.c] = 1; else delete o[x.dataset.c]; ls.set("dd.chk", o); diaD(root); });
-  $("#ddRst", root).onclick = () => { ls.set("dd.chk", {}); diaD(root); };
+    ${resc.length ? `<div class="card"><div class="sec">6 · Durante la charla</div><b>🛟 Si te bloqueas</b>${resc.map(c => `<div class="item"><div><span class="meta">${esc(c.t)}</span><br><b style="font-size:18px">${esc(c.en.split("\n")[0])}</b></div></div>`).join("")}
+      <div class="meta" style="margin-top:6px">Respira, di la frase y sigue. Nadie lo nota tanto como tú.</div></div>` : ""}
+
+    <details class="card"><summary><b>🗓 Plan de ensayo completo</b> <span class="meta">${nDone}/${PLAN.length}</span></summary>
+      ${PLAN.map(([d, t]) => { const dt = new Date(d + "T12:00:00"), past = d < today, isT = d === today;
+        return `<label class="plan${isT ? " today" : ""}${past && !done[d] ? " miss" : ""}"><input type="checkbox" data-p="${d}" ${done[d] ? "checked" : ""}>
+        <span><b>${dt.toLocaleDateString("es-ES", { weekday: "short", day: "numeric" })}${isT ? " · hoy" : ""}</b><br>${esc(t)}</span></label>`; }).join("")}
+    </details>`;
+  $$("[data-p]", root).forEach(x => x.onchange = () => { setDone(x.dataset.p, x.checked); diaD(root, extra); });
+  $$("[data-c]", root).forEach(x => x.onchange = () => { const o = ls.get("dd.chk", {}); if (x.checked) o[x.dataset.c] = 1; else delete o[x.dataset.c]; ls.set("dd.chk", o); diaD(root, extra); });
+  $("#ddRst", root).onclick = () => { ls.set("dd.chk", {}); diaD(root, extra); };
   $("#ddOff", root).onclick = () => offline(root, false);
   $("#ddWarm", root).onclick = () => offline(root, true);
   $("#brB", root).onclick = () => breath(root);
   $("#ddStage", root).onclick = () => { if (window.PT && PT.stage) PT.stage(); };
+  if (extra) extra($("#ddClock", root));
 }
 
-const ENS = window.ENS = { rec: REC, report, addSession, diaD, leave: stopBreath, onchange: null };
+function daysLeft() { const n = new Date(); return Math.round((new Date(DDAY.getFullYear(), DDAY.getMonth(), DDAY.getDate()) - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 86400000); }
+function nextTask() {
+  const today = dkey(new Date()), done = ls.get("dd.plan", {});
+  const t = PLAN.find(x => x[0] === today) || PLAN.find(x => x[0] > today && !done[x[0]]) || PLAN.filter(x => !done[x[0]]).slice(-1)[0];
+  return t ? { d: t[0], text: t[1], act: t[2], today: t[0] === today, done: !!done[t[0]] } : null;
+}
+function setDone(d, v) { const o = ls.get("dd.plan", {}); if (v) o[d] = 1; else delete o[d]; ls.set("dd.plan", o); }
+function last() {
+  const h = ls.get("pthist", [])[0]; if (!h) return null;
+  const voz = h.mode === "voz", r = voz ? rate(h.sl.filter(valid)) : 0;
+  return { at: h.at, ms: h.ms, voz, r, cls: cls(r), from: h.sl[0].n, to: h.sl[h.sl.length - 1].n, wpm: h.wpm };
+}
+const ENS = window.ENS = { rec: REC, report, addSession, diaD, leave: stopBreath, onchange: null,
+  PLAN, DDAY, daysLeft, nextTask, setDone, planDone: () => ls.get("dd.plan", {}), last, fdate };
 })();

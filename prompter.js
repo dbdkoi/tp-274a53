@@ -456,6 +456,7 @@ function form() {
   <div class="meta">Idioma del reconocimiento de voz</div>${seg("lang", [["en-GB", "Inglés UK"], ["en-US", "Inglés US"]])}`;
 }
 function apply(k) {
+  if (k === "wpm") { const sv = q("#ptSv"); if (sv) sv.textContent = S.wpm; }
   if (k === "scope" || k === "mode") { if (!P.open) refreshEst(); return; }
   if (!P.open) { refreshEst(); return; }
   if (k === "wpm" || k === "pauseF") { timing(); info(); }
@@ -491,50 +492,57 @@ function bindForm(root) {
 function alertBox(root, t) { const el = q(".fitmsg", root); if (el) { el.textContent = t; } }
 function refreshEst() {
   const e = q("#ptEst"); if (!e) return;
-  const all = estimate(SL.map((_, i) => i));
-  e.innerHTML = `Duración a ${S.wpm} ppm: esta diapositiva <b>${mmss(estimate([cur()]))}</b> · charla completa <b>${mmss(all)}</b>` + (all < 40 * 60000 ? `<br><span style="color:var(--warn)">Ojo: el guion leído dura bastante menos que la franja de 50 min.</span>` : "");
+  const w = S.mode === "voz" ? 120 : S.wpm;
+  const one = estAt([cur()], w, S.pauseF), all = estAt(SL.map((_, i) => i), w, S.pauseF);
+  const from = S.scope === "all" ? estAt(SL.map((_, i) => i).slice(cur()), w, S.pauseF) : one;
+  e.innerHTML = S.scope === "all" ? `Duración ≈ <b>${mmss(from)}</b>${cur() ? `<br>(charla entera ${mmss(all)})` : ""}` : `Duración ≈ <b>${mmss(one)}</b>`;
 }
 
-/* ---------- pestaña Prompter ---------- */
+/* ---------- pestaña Ensayar ---------- */
 function render() {
   const root = q("#tab-prompter"); if (!root) return;
-  const idx = cur(), s = SL[idx], last = ls.get("ptlast", null), edited = typeof ls.get("edit." + s.n, null) === "string";
-  let lastTxt = "";
-  if (last) {
-    const d = new Date(last.at), pc = last.mode === "voz" && last.active > 20000 ? Math.round(last.words / last.active * 60000) : 0;
-    lastTxt = `<div class="card meta">Última sesión: ${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })} · diap. ${last.from}→${last.to} · ${mmss(last.ms)}${pc ? ` · ritmo medio <b>${pc} ppm</b>${pc > 130 ? " (rápido)" : ""}` : ""}</div>`;
-  }
+  const idx = cur(), s = SL[idx], edited = typeof ls.get("edit." + s.n, null) === "string", voz = S.mode === "voz";
   root.innerHTML = `
-    <button class="btn big primary" id="ptOpen" style="width:100%">▶ Abrir teleprompter</button>
+    <div class="card launch">
+      <div class="sec">1 · Qué ensayas</div>
+      <div class="seg">
+        <button data-k="scope" data-val='"all"' class="${S.scope === "all" ? "on" : ""}">Charla completa</button>
+        <button data-k="scope" data-val='"slide"' class="${S.scope === "slide" ? "on" : ""}">Una diapositiva</button></div>
+      <select id="ptSlide" class="sel" style="margin-top:8px">${SL.map((x, i) => `<option value="${i}" ${i === idx ? "selected" : ""}>${S.scope === "all" ? "Empezar en " : ""}${x.n}. ${esc(x.title)}</option>`).join("")}</select>
+      <div class="sec" style="margin-top:16px">2 · Cómo</div>
+      <div class="seg">
+        <button data-k="mode" data-val='"voz"' class="${voz ? "on" : ""}">🎙 Sigue mi voz</button>
+        <button data-k="mode" data-val='"auto"' class="${!voz ? "on" : ""}">⏩ Auto</button></div>
+      <div class="meta" style="margin-top:6px">${voz ? "El texto avanza cuando hablas y te marca el ritmo. Si improvisas o te preguntan, te espera y se recoloca al retomar." : "El texto avanza solo, a la velocidad que elijas. Ideal para leer con la mente o para grabarte."}</div>
+      <div class="row sb" style="margin-top:12px">
+        ${voz ? `<div class="meta">Objetivo de ritmo: <b>110–125 ppm</b></div>` : `<div class="spd"><button class="btn" id="ptSm" aria-label="Más despacio">−</button><b id="ptSv">${S.wpm}</b><span class="meta">ppm</span><button class="btn" id="ptSp" aria-label="Más rápido">+</button></div>`}
+        <div class="meta" id="ptEst" style="text-align:right"></div></div>
+      <button class="btn big primary" id="ptOpen" style="width:100%;margin-top:14px">▶ Empezar</button>
+      <div class="meta" style="margin-top:8px;text-align:center">Dentro: ⏺ graba tu voz · toca el texto para pausar · ✕ o gesto atrás para salir</div>
+    </div>
     <div id="ensRep"></div>
-    <div class="seg" style="margin-top:10px">
-      <button data-k="scope" data-val='"slide"' class="${S.scope === "slide" ? "on" : ""}">Una diapositiva</button>
-      <button data-k="scope" data-val='"all"' class="${S.scope === "all" ? "on" : ""}">Charla completa</button></div>
-    <select id="ptSlide" class="sel" style="margin-top:8px">${SL.map((x, i) => `<option value="${i}" ${i === idx ? "selected" : ""}>${S.scope === "all" ? "Empezar en " : ""}${x.n}. ${esc(x.title)}</option>`).join("")}</select>
-    <div class="seg" style="margin-top:8px">
-      <button data-k="mode" data-val='"auto"' class="${S.mode === "auto" ? "on" : ""}">Auto (velocidad fija)</button>
-      <button data-k="mode" data-val='"voz"' class="${S.mode === "voz" ? "on" : ""}">Sigue mi voz</button></div>
-    <div class="meta" id="ptEst" style="margin-top:8px"></div>
-    <div class="meta fitmsg"></div>
-    <div class="card">${form()}</div>
+    <details class="card"><summary><b>⚙ Ajustes de lectura</b> <span class="meta">letra, tema, pausas, espejo…</span></summary><div class="meta fitmsg" style="margin-top:8px"></div>${form()}</details>
     <details class="card"><summary><b>✎ Editar el texto de la diapositiva ${s.n}</b>${edited ? ' <span class="badge">editado</span>' : ""}</summary>
       <textarea id="ptEd" rows="9" style="width:100%;margin-top:8px;font:inherit;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)">${esc(getText(idx))}</textarea>
       <div class="row" style="margin-top:6px"><button class="btn primary" id="ptEdS">Guardar</button><button class="btn" id="ptEdR">Restaurar original</button></div>
-      <div class="meta">Pausas: / (1 s), // (2 s), /// (3 s). Remates: **texto**. Se usa también en la pestaña Charla.</div></details>
+      <div class="meta">Pausas: / (1 s), // (2 s), /// (3 s). Remates: **texto**. El cambio se usa también en Guion.</div></details>
     <details class="card"><summary><b>⌨ Mandos dentro del teleprompter</b></summary><table>
       <tr><td>Tocar el texto</td><td>Pausa / sigue. En pausa, tocar una palabra fija el punto; tócala otra vez para seguir.</td></tr>
       <tr><td>Arrastrar</td><td>Mover el texto a mano; sigue desde la línea de lectura.</td></tr>
       <tr><td>⏪ ⏩</td><td>Frase anterior / siguiente</td></tr>
       <tr><td>⏮ ⏭</td><td>Diapositiva anterior / siguiente</td></tr>
-      <tr><td>Gesto atrás del móvil, ✕ o Esc</td><td>Salir</td></tr>
+      <tr><td>⏺</td><td>Grabar tu voz; la escuchas al salir, en el informe</td></tr>
+      <tr><td>Gesto atrás, ✕ o Esc</td><td>Salir</td></tr>
       <tr><td>Mando Bluetooth o pedal</td><td>Re Pág / Av Pág o flechas: frase anterior / siguiente. Intro o espacio: pausa.</td></tr>
-      <tr><td>Teclado</td><td>+ / − velocidad · [ ] letra · M espejo · F pantalla completa · Inicio/Fin diapositiva</td></tr></table></details>
-    `;
+      <tr><td>Teclado</td><td>+ / − velocidad · [ ] letra · M espejo · F pantalla completa · Inicio/Fin diapositiva</td></tr></table></details>`;
   bindForm(root);
   q("#ptSlide").onchange = e => { setIdx(+e.target.value); render(); };
   q("#ptOpen").onclick = open;
   q("#ptEdS").onclick = () => { ls.set("edit." + s.n, q("#ptEd").value); render(); };
   q("#ptEdR").onclick = () => { ls.set("edit." + s.n, null); render(); };
+  const sp = d => { S.wpm = Math.min(240, Math.max(60, S.wpm + d)); save(); q("#ptSv").textContent = S.wpm;
+    qa('[data-v="wpm"]', root).forEach(x => { x.textContent = FMT.wpm(S.wpm); }); qa('input[data-k="wpm"]', root).forEach(x => { x.value = S.wpm; }); refreshEst(); };
+  if (q("#ptSm")) { q("#ptSm").onclick = () => sp(-5); q("#ptSp").onclick = () => sp(5); }
   refreshEst();
   if (window.ENS) { ENS.onchange = () => { if (!P.open && q("#ensRep")) ENS.report(q("#ensRep")); }; ENS.report(q("#ensRep"), P.newReport); }
   P.newReport = false;
