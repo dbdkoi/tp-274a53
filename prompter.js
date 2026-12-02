@@ -39,11 +39,13 @@ const letters = w => (w.match(/[A-Za-z0-9À-ÿ]/g) || []).length || 1;
 function wt(w) { let x = Math.min(1.9, Math.max(0.55, letters(w) / 4.6)); if (/[,;:]$/.test(w)) x += 0.15; if (/[.!?]$/.test(w)) x += 0.25; return x; }
 const MEAN = (() => { let a = 0, n = 0; SL.forEach((s, i) => tokens(s.en, i).forEach(t => { if (t.w) { a += wt(t.w); n++; } })); return a / n; })();
 const GAP = 1500; // respiro al cambiar de diapositiva (modo charla completa)
-function estimate(list) {
+function estAt(list, wpm, pf) {
   let ms = 0;
-  list.forEach((i, k) => { if (k) ms += GAP * S.pauseF; tokens(getText(i), i).forEach(t => { ms += t.w ? 60000 / S.wpm * wt(t.w) / MEAN : t.p ? t.p * 1000 * S.pauseF : 0; }); });
+  list.forEach((i, k) => { if (k) ms += GAP * pf; tokens(getText(i), i).forEach(t => { ms += t.w ? 60000 / wpm * wt(t.w) / MEAN : t.p ? t.p * 1000 * pf : 0; }); });
   return ms;
 }
+const estimate = list => estAt(list, S.wpm, S.pauseF);
+const wordsOf = i => tokens(getText(i), i).filter(t => t.w).length;
 const scopeList = () => S.scope === "all" ? SL.map((_, i) => i) : [cur()];
 
 /* ---------- seguimiento de voz flexible (no literal) ---------- */
@@ -83,7 +85,7 @@ window.PT_core = { tokens, wt, MEAN, bestSpot, stem, norm, STOP };
 const P = { open: false, items: [], spans: [], d: [], cum: [0], wc: [0], script: [], lineOf: [], lineFirst: [], cy: [],
   pos: 0, frac: 0, startPos: 0, startSlide: 0, run: false, last: 0, raf: 0, sy: 0, lineOff: 0, lhpx: 40, userUntil: 0,
   drag: null, cd: 0, cdT: 0, noCd: false, clock0: 0, activeMs: 0, rec: null, off: false, lastHit: 0, heard: 0,
-  hist: [], hlPos: 0, curEl: null, pushed: false, wake: null, infoT: 0, msgT: 0 };
+  hist: [], hlPos: 0, curEl: null, pushed: false, wake: null, infoT: 0, msgT: 0, stat: {}, lastW: 0, recId: null, newReport: false };
 let st, view, text, frame;
 
 function build() {
@@ -93,7 +95,7 @@ function build() {
   P.wc = []; let c = 0; it.forEach((x, i) => { P.wc[i] = c; if (x.w) c++; }); P.wc[it.length] = c;
   P.script = it.map(x => x.w ? stem(norm(x.w)) : null);
   const h = it.findIndex(x => x.h === idx);
-  P.startPos = P.pos = Math.max(0, h) + 1; P.frac = 0; P.startSlide = idx;
+  P.startPos = P.pos = Math.max(0, h) + 1; P.frac = 0; P.startSlide = idx; P.lastW = P.wc[P.pos];
   timing();
 }
 function timing() {
@@ -188,12 +190,44 @@ function tick(ts) {
   const dt = P.last ? Math.min(100, ts - P.last) : 16; P.last = ts;
   const n = P.items.length, before = P.pos;
   if (P.run && !P.cd) { P.activeMs += dt; if (S.mode === "auto") advance(dt); }
+  if (P.run && !P.cd) {
+    stat(sAt(P.pos)).ms += dt;
+    const w = P.wc[Math.min(P.pos, n)], dw = w - P.lastW;
+    if (dw > 0 && dw <= 14) stat(sAt(Math.max(0, P.pos - 1))).w += dw;
+    P.lastW = w;
+  } else P.lastW = P.wc[Math.min(P.pos, n)];
   if (P.pos !== before) { setCur(); if (P.pos >= n) finish(); }
   if (now() > P.userUntil && !(P.drag && P.drag.moved)) {
     const t = target(), k = 1 - Math.exp(-dt / (S.mode === "auto" && P.run ? 45 : 130));
     P.sy += (t - P.sy) * k; if (Math.abs(t - P.sy) < 0.05) P.sy = t; applyY();
   }
   if (ts - P.infoT > 250) { P.infoT = ts; info(); }
+}
+function sAt(p) { const n = P.items.length, it = P.items[Math.min(p, n - 1)]; return it ? it.s : cur(); }
+function stat(s) { return P.stat[s] || (P.stat[s] = { ms: 0, w: 0 }); }
+function session() {
+  const sl = Object.keys(P.stat).map(Number).sort((a, b) => a - b)
+    .map(s => ({ s, n: SL[s].n, ms: Math.round(P.stat[s].ms), w: P.stat[s].w, W: wordsOf(s), ref: Math.round(estAt([s], 120, 1)) }))
+    .filter(x => x.ms > 2500);
+  const ms = sl.reduce((a, x) => a + x.ms, 0);
+  if (ms < 15000) return null;
+  return { at: Date.now(), mode: S.mode, scope: S.scope, wpm: S.wpm, ms, w: sl.reduce((a, x) => a + x.w, 0), sl, rec: P.recId };
+}
+function recBtn() {
+  const rb = q("#ptsRec"); if (!rb) return;
+  const a = !!(window.ENS && ENS.rec.active);
+  rb.classList.toggle("recon", a); rb.textContent = a ? "⏺ " + mmss(ENS.rec.elapsed()) : "⏺";
+}
+async function recToggle() {
+  const R = window.ENS && ENS.rec; if (!R) return;
+  if (R.active) { await R.stop(); msg("Grabación guardada. La escuchas al salir, en el informe.", null, 3000); recBtn(); return; }
+  try {
+    P.recId = await R.start(String(SL[sAt(P.pos)].n));
+    msg(S.mode === "voz" ? "⏺ Grabando. Si el seguimiento por voz se corta, cambia a Auto mientras grabas." : "⏺ Grabando tu voz.", null, 3000);
+  } catch (e) {
+    msg(e && e.name === "NotAllowedError" ? "Sin permiso de micrófono para grabar." : "Este navegador no puede grabar audio.", null, 4000);
+  }
+  recBtn();
 }
 function pace() {
   const h = P.hist; if (h.length < 2) return 0;
@@ -220,7 +254,7 @@ function info() {
       pb.textContent = `🎙 ${p} ppm${c === "vfast" ? " ¡FRENA!" : c === "fast" ? " · despacio" : ""}`;
     }
   }
-  q("#ptsVal").textContent = S.wpm;
+  q("#ptsVal").textContent = S.wpm; recBtn();
   q("#ptsPlay").textContent = P.run ? "⏸" : (P.pos >= n ? "↺" : "▶");
 }
 function msg(t, btn, ms) {
@@ -256,9 +290,9 @@ function finish() {
   P.pos = P.items.length; pause();
   const idx = cur();
   if (S.scope === "slide" && idx < SL.length - 1) msg("Fin de la diapositiva.", ["Siguiente ⏭", () => slide(1, true)]);
-  else msg(`Fin. Tiempo: ${mmss(P.clock0 ? now() - P.clock0 : 0)}`, ["↺ Repetir", restart]);
+  else msg(`Fin. Tiempo: ${mmss(P.clock0 ? now() - P.clock0 : 0)}`, ["📊 Ver informe", () => close()]);
 }
-function restart() { pause(); P.pos = P.startPos; P.frac = 0; P.clock0 = 0; P.activeMs = 0; P.hist = []; setCur(); P.userUntil = 0; msg(""); }
+function restart() { pause(); P.pos = P.startPos; P.frac = 0; P.clock0 = 0; P.activeMs = 0; P.hist = []; P.stat = {}; P.lastW = P.wc[P.pos]; setCur(); P.userUntil = 0; msg(""); }
 
 /* ---------- navegación ---------- */
 const isBrk = x => !x.w;
@@ -323,7 +357,9 @@ function startVoice() {
     msg(P.off ? "Fuera de guion: te espero aquí. Retoma con palabras de la frase marcada." : "", null);
   };
   rec.onerror = e => {
-    if (/not-allowed|service-not-allowed|audio-capture/.test(e.error)) { msg("Sin acceso al micrófono aquí. Usa Auto o abre la app fuera de Claude."); pause(); }
+    if (/not-allowed|service-not-allowed|audio-capture/.test(e.error)) {
+      msg(window.ENS && ENS.rec.active ? "El micrófono lo está usando la grabación. Para grabarte, usa el modo Auto." : "Sin acceso al micrófono. Revisa el permiso o usa Auto."); pause();
+    }
   };
   rec.onend = () => { if (P.run && P.rec === rec) { try { rec.start(); } catch (e) {} } };
   try { rec.start(); msg("Escuchando… lee en voz alta.", null, 2500); } catch (e) { msg("No se pudo iniciar el micrófono."); pause(); }
@@ -357,7 +393,7 @@ function open() {
   P.open = true; st.hidden = false; document.body.classList.add("lock");
   if (S.sysFS) sysFS(true);
   try { if (location.hash !== "#teleprompter") { location.hash = "teleprompter"; P.pushed = true; } } catch (e) {}
-  P.clock0 = 0; P.activeMs = 0; P.hist = []; P.off = false; P.run = false;
+  P.clock0 = 0; P.activeMs = 0; P.hist = []; P.off = false; P.run = false; P.stat = {}; P.recId = null;
   build(); classes(); renderText(); layout(); setCur(); info(); wake(true);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (P.open) layout(); });
   msg(S.mode === "voz" ? "Pulsa ▶ y empieza a leer: el texto te sigue." : "Pulsa ▶ o toca el texto para empezar.", null, 3500);
@@ -370,6 +406,10 @@ function close(fromHash) {
   sysFS(false); wake(false);
   const n = P.items.length, it = P.items[Math.min(P.pos, n - 1)];
   if (it) setIdx(it.s);
+  const sess = session();
+  if (sess && window.ENS) { ENS.addSession(sess); P.newReport = true; }
+  if (window.ENS && ENS.rec.active) ENS.rec.stop().then(() => { if (!P.open) render(); });
+  P.recId = null;
   if (P.clock0) ls.set("ptlast", { at: Date.now(), scope: S.scope, mode: S.mode, from: SL[P.startSlide].n, to: it ? SL[it.s].n : 0,
     ms: now() - P.clock0, words: P.wc[Math.min(P.pos, n)] - P.wc[P.startPos], active: P.activeMs });
   try {
@@ -466,6 +506,7 @@ function render() {
   }
   root.innerHTML = `
     <button class="btn big primary" id="ptOpen" style="width:100%">▶ Abrir teleprompter</button>
+    <div id="ensRep"></div>
     <div class="seg" style="margin-top:10px">
       <button data-k="scope" data-val='"slide"' class="${S.scope === "slide" ? "on" : ""}">Una diapositiva</button>
       <button data-k="scope" data-val='"all"' class="${S.scope === "all" ? "on" : ""}">Charla completa</button></div>
@@ -488,13 +529,15 @@ function render() {
       <tr><td>Gesto atrás del móvil, ✕ o Esc</td><td>Salir</td></tr>
       <tr><td>Mando Bluetooth o pedal</td><td>Re Pág / Av Pág o flechas: frase anterior / siguiente. Intro o espacio: pausa.</td></tr>
       <tr><td>Teclado</td><td>+ / − velocidad · [ ] letra · M espejo · F pantalla completa · Inicio/Fin diapositiva</td></tr></table></details>
-    ${lastTxt}`;
+    `;
   bindForm(root);
   q("#ptSlide").onchange = e => { setIdx(+e.target.value); render(); };
   q("#ptOpen").onclick = open;
   q("#ptEdS").onclick = () => { ls.set("edit." + s.n, q("#ptEd").value); render(); };
   q("#ptEdR").onclick = () => { ls.set("edit." + s.n, null); render(); };
   refreshEst();
+  if (window.ENS) { ENS.onchange = () => { if (!P.open && q("#ensRep")) ENS.report(q("#ensRep")); }; ENS.report(q("#ensRep"), P.newReport); }
+  P.newReport = false;
 }
 
 /* ---------- construcción del escenario ---------- */
@@ -504,6 +547,7 @@ function init() {
   <div class="pts-top">
     <div class="pts-info" id="ptsInfo"></div>
     <span class="pace" id="ptsPace"></span>
+    <button class="ic rec" id="ptsRec" title="Grabar mi voz">⏺</button>
     <button class="ic" id="ptsFs" title="Pantalla completa del sistema">⛶</button>
     <button class="pts-exit" id="ptsExit">✕ Salir</button>
   </div>
@@ -527,7 +571,7 @@ function init() {
   document.body.appendChild(st);
   view = q("#ptsView"); text = q("#ptsText"); frame = q("#ptsFrame");
   const on = (id, f) => { q(id).onclick = e => { e.stopPropagation(); f(); }; };
-  on("#ptsExit", () => close()); on("#ptsFs", () => sysFS(!(document.fullscreenElement || document.webkitFullscreenElement)));
+  on("#ptsExit", () => close()); on("#ptsRec", recToggle); on("#ptsFs", () => sysFS(!(document.fullscreenElement || document.webkitFullscreenElement)));
   on("#ptsPlay", toggle); on("#cPb", () => phrase(-1)); on("#cPf", () => phrase(1));
   on("#cSp", () => slide(-1)); on("#cSn", () => slide(1));
   on("#cVm", () => speed(-5)); on("#cVp", () => speed(5)); on("#cV", () => sheet("set"));
@@ -582,5 +626,9 @@ function sheet(kind) {
   q("#shX", sh).onclick = () => { sh.hidden = true; };
 }
 
-window.PT = { render, open, leave() { if (P.open) close(); } };
+function stage() {
+  Object.assign(S, { theme: "black", fs: Math.max(S.fs, 46), focus: true, hl: true, cues: true, sysFS: true, countdown: 0, scope: "all", mirrorH: false, mirrorV: false });
+  save(); setIdx(0); open();
+}
+window.PT = { render, open, stage, leave() { if (P.open) close(); } };
 })();

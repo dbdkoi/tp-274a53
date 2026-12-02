@@ -91,11 +91,11 @@ setInterval(tickClock, 500);
 
 /* ---------- pestañas ---------- */
 function showTab(t) {
-  stopSpeak(); if (window.PT) PT.leave();
+  stopSpeak(); if (window.PT) PT.leave(); if (window.ENS) ENS.leave();
   state.tab = t; store.set("tab3", t);
   $$(".tab").forEach(s => s.hidden = s.id !== "tab-" + t);
   $$("#nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ({ charla: renderCharla, prompter: () => PT.render(), memorizar: renderMem, pronunciar: renderPron, preguntas: renderPreg, reloj: renderReloj })[t]();
+  ({ charla: renderCharla, prompter: () => PT.render(), memorizar: renderMem, pronunciar: renderPron, preguntas: renderPreg, reloj: renderReloj, diad: () => ENS.diaD($("#tab-diad")) })[t]();
   window.scrollTo(0, 0);
 }
 $$("#nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));

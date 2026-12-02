@@ -16,7 +16,7 @@
     window.SLIDES = data.SLIDES; window.CARDS = data.CARDS; window.TTS = data.TTS; window.QNOTE = data.QNOTE;
     $("#brand").textContent = data.brand || "Teleprompter";
     $("#lock").hidden = true; $("#app").hidden = false;
-    await load("prompter.js?v=5"); await load("app.js?v=5");
+    window.APPV = "6"; await load("ensayo.js?v=6"); await load("prompter.js?v=6"); await load("app.js?v=6");
   }
   async function attempt(pass, remember, silent) {
     const msg = $("#lmsg"); msg.textContent = silent ? "" : "Descifrando…";
