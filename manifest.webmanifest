@@ -1,0 +1,10 @@
+{
+  "name": "Teleprompter",
+  "short_name": "Teleprompter",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14201a",
+  "theme_color": "#14201a",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
