@@ -177,7 +177,7 @@ const DDAY = new Date(2026, 11, 15, 10, 35);
 const PLAN = [
   ["2026-12-03", "Escucha el audio entero dos veces. Repite en voz alta la apertura (diap. 1) hasta decirla sin mirar.", ["audio", "leer"]],
   ["2026-12-04", "Audio paseando o en el coche, repitiendo a la vez (shadowing). Practicar → Pronunciación: cifras y siglas.", ["audio", "pron"]],
-  ["2026-12-05", "Memoriza el cierre (diap. 32). Teleprompter en Auto a 110 ppm, en voz alta, primera mitad.", ["mem", "prompter"]],
+  ["2026-12-05", "Memoriza el cierre (diap. 37). Teleprompter en Auto a 110 ppm, en voz alta, primera mitad.", ["mem", "prompter"]],
   ["2026-12-06", "Día suave: escucha el audio una vez, sin hablar. Repasa las palabras clave.", ["audio", "leer"]],
   ["2026-12-07", "Shadowing de la segunda mitad. Memorizar: huecos de las frases clave.", ["audio", "mem"]],
   ["2026-12-08", "Teleprompter «Sigue mi voz», de pie, charla completa, con ⏺ grabación. Mira el informe.", ["prompter"]],

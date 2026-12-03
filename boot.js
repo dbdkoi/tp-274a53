@@ -1,7 +1,7 @@
 "use strict";
 /* Pantalla de contraseña: descifra el contenido (AES-GCM, PBKDF2) en este dispositivo y arranca la app. */
 (function () {
-  const V = "9";
+  const V = "10";
   const $ = s => document.querySelector(s);
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const KEY = "tp.k";
@@ -39,7 +39,8 @@
     const m = String(w).replace(/\*/g, "").match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$/);
     if (!m || !m[2]) return null;
     const k = m[2].toLowerCase().replace(/’/g, "'"), tail = m[3].replace(/["“”(]/g, ""), D = window.PRON || {};
-    if (k === "civil" && prev && /^guardia$/i.test(String(prev).replace(/[^A-Za-z]/g, ""))) return "zivíl" + tail;
+    const pk = prev ? String(prev).replace(/[^A-Za-z]/g, "").toLowerCase() : "";
+    if (pk && D[pk + "|" + k]) return D[pk + "|" + k] + tail;
     const v = D[k] || D[k.replace(/'s$/, "")];
     return v ? v + tail : null;
   };
