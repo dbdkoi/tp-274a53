@@ -8,10 +8,16 @@
   let RAW = null;
   async function decrypt(pass) {
     const E = window.ENC, enc = new TextEncoder();
-    const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveKey"]);
-    const key = await crypto.subtle.deriveKey({ name: "PBKDF2", salt: b64(E.s), iterations: E.it, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    let raw;
+    if (pass.indexOf("k1:") === 0) raw = b64(pass.slice(3));
+    else {
+      const base = await crypto.subtle.importKey("raw", enc.encode(pass), "PBKDF2", false, ["deriveBits"]);
+      raw = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: b64(E.s), iterations: E.it, hash: "SHA-256" }, base, 256));
+    }
+    const key = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]);
     const buf = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(E.i) }, key, b64(E.c));
     window.__AK = key; // solo en memoria, para descifrar el audio
+    window.__RK = "k1:" + btoa(String.fromCharCode.apply(null, raw)); // lo que se guarda al marcar "Recordar": la clave, no la contraseña
     return JSON.parse(new TextDecoder().decode(buf));
   }
   /* Tu frase de presentación: se guarda solo en este dispositivo y se inserta al abrir. */
@@ -60,8 +66,8 @@
     const msg = $("#lmsg"); msg.textContent = silent ? "Abriendo…" : "Descifrando…";
     try {
       if (!(window.crypto && crypto.subtle)) { msg.textContent = "Este navegador no permite descifrar (hace falta HTTPS)."; return; }
-      const data = await decrypt(pass.trim().toLowerCase());
-      try { if (remember) localStorage.setItem(KEY, pass.trim().toLowerCase()); else localStorage.removeItem(KEY); } catch (e) {}
+      const data = await decrypt(pass.indexOf("k1:") === 0 ? pass : pass.trim().toLowerCase());
+      try { if (remember) localStorage.setItem(KEY, window.__RK); else localStorage.removeItem(KEY); } catch (e) {}
       await start(data);
     } catch (e) {
       msg.textContent = silent ? "" : "Contraseña incorrecta.";
