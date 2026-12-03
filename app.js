@@ -430,6 +430,49 @@ function renderResc(root) {
   $$("[data-r]", root).forEach(b => b.onclick = () => speak(CARDS.rescate[+b.dataset.r].en.split("\n")[0]));
 }
 function renderPron(root) {
+  const m = store.get("prMode", "texto");
+  root.innerHTML = seg("pm", m, [["texto", "📜 Guion completo"], ["palabras", "🔤 Palabras sueltas"]]) + `<div id="prBody" style="margin-top:10px"></div>`;
+  $$("[data-pm]", root).forEach(b => b.onclick = () => { stopSpeak(); store.set("prMode", b.dataset.pm); renderPron(root); });
+  (m === "texto" ? renderFigura : renderPalabras)($("#prBody"));
+}
+let prIdx = store.get("prIdx", 0);
+function renderFigura(root) {
+  prIdx = Math.min(Math.max(prIdx, 0), SLIDES.length - 1);
+  const s = SLIDES[prIdx], solo = store.get("prSolo", false);
+  let bold = false, prev = "", html = "";
+  getText(prIdx).split(/(\s+)/).forEach(t => {
+    if (!t) return;
+    if (/^\s+$/.test(t)) { html += t.includes("\n") ? "<br>" : " "; return; }
+    if (/^\/{1,3}$/.test(t)) { html += pill(t) + " "; return; }
+    const parts = t.split("**"), w = parts.join("");
+    const wasBold = bold || (parts.length > 1 && parts[0] === "");
+    if (parts.length > 1) bold = (parts.length - 1) % 2 ? !bold : bold;
+    if (!w) return;
+    const fg = window.figura ? window.figura(w, prev) : null; prev = w;
+    html += `<span class="fw${wasBold ? " em" : ""}" data-w="${esc(w.replace(/[^A-Za-z0-9'’\- ]/g, ""))}"><b>${esc(fg || w)}</b>${solo ? "" : `<small>${esc(w)}</small>`}</span> `;
+  });
+  root.innerHTML = `
+    <select id="prSel" class="sel">${SLIDES.map((x, i) => `<option value="${i}" ${i === prIdx ? "selected" : ""}>${x.n}. ${esc(x.title)}</option>`).join("")}</select>
+    <div class="card"><div class="fgtext">${html}</div></div>
+    <div class="row">
+      <button class="btn big" id="prP" aria-label="Anterior">◀</button>
+      <button class="btn big primary grow" id="prSay">🔊 Escuchar</button>
+      <button class="btn big" id="prN" aria-label="Siguiente">▶</button></div>
+    <div class="row" style="margin-top:8px"><button class="chip-t ${solo ? "on" : ""}" id="prSolo">Ocultar el inglés</button></div>
+    <details class="card" open><summary><b>Cómo leerlo</b></summary><div class="meta" style="line-height:1.6">
+      Lee lo grande como si fuera español. Toca una palabra para oírla.<br>
+      <b>Tilde</b> = sílaba fuerte (azóriti). · <b>z</b> = lengua entre los dientes, como «zapato». · <b>d</b> en «de», «dis» = d suave, casi z.<br>
+      <b>sh</b> = como mandar callar. · <b>j</b> = aspirada y suave, como un suspiro. · <b>w</b> = u rápida (wi, wel). · <b>y</b> = i de «yo» (yu, yes).<br>
+      <b>v</b> = labio de abajo con los dientes de arriba, no como b. · <b>e</b> en sílaba débil = sonido flojo y corto, casi mudo.<br>
+      Es una aproximación en inglés británico, como el audio. Las palabras en español (nombres, siglas españolas) se leen en español.</div></details>`;
+  $("#prSel").onchange = e => { prIdx = +e.target.value; store.set("prIdx", prIdx); renderFigura(root); };
+  const go = d => { stopSpeak(); prIdx += d; store.set("prIdx", Math.min(Math.max(prIdx, 0), SLIDES.length - 1)); renderFigura(root); window.scrollTo(0, 0); };
+  $("#prP").onclick = () => go(-1); $("#prN").onclick = () => go(1);
+  $("#prSay").onclick = () => speak(getText(prIdx));
+  $("#prSolo").onclick = () => { store.set("prSolo", !solo); renderFigura(root); };
+  $$(".fw", root).forEach(el => el.onclick = () => { $$(".fw.on", root).forEach(x => x.classList.remove("on")); el.classList.add("on"); speak(el.dataset.w); });
+}
+function renderPalabras(root) {
   const all = [...CARDS.nums.map(c => ({ ...c, num: true })), ...CARDS.pron];
   root.innerHTML = `
     <div class="row">

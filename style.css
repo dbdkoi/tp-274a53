@@ -225,3 +225,16 @@ body.withmini main{padding-bottom:calc(150px + env(safe-area-inset-bottom))}
 .tab#tab-ajustes > .btn:first-child{margin-bottom:4px}
 details > summary{list-style-position:outside}
 details[open] > summary{margin-bottom:6px}
+
+/* ===== v8: pronunciación figurada ===== */
+.fgtext{line-height:1.25;font-size:22px}
+.fw{display:inline-flex;flex-direction:column;align-items:center;vertical-align:top;margin:0 1px 12px;padding:2px 3px;border-radius:8px;cursor:pointer}
+.fw b{font-weight:700;color:var(--ink)}
+.fw small{font-size:13px;color:var(--mute);margin-top:1px}
+.fw.em b{color:var(--accent);text-decoration:underline;text-decoration-thickness:2px}
+.fw.on{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.fgtext .pz{vertical-align:top;margin:4px 2px}
+.pts-text .w.rb{display:inline-flex;flex-direction:column;align-items:center;vertical-align:top;line-height:1.1;margin-bottom:.12em}
+.pts-text .w.rb .fg{font-size:.56em;font-weight:600;opacity:.85;color:#e8b04a;margin-top:.05em;letter-spacing:.01em}
+.pts.th-light .pts-text .w.rb .fg,.pts.th-sepia .pts-text .w.rb .fg{color:#a5600c}
+.pts-text .w.rb.cur .fg{color:inherit;opacity:1}

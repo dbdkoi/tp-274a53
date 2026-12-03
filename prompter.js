@@ -10,7 +10,7 @@ const ls = {
   set(k, v) { try { if (v === null) localStorage.removeItem("pres." + k); else localStorage.setItem("pres." + k, JSON.stringify(v)); } catch (e) {} }
 };
 const DEF = { scope: "slide", mode: "auto", wpm: 125, pauseF: 1, fs: 38, lh: 1.55, width: 94, line: 33, font: "atk",
-  theme: "dark", mirrorH: false, mirrorV: false, focus: true, hl: true, bionic: false, cues: true, sysFS: true, countdown: 3, lang: "en-GB" };
+  theme: "dark", mirrorH: false, mirrorV: false, focus: true, hl: true, bionic: false, pron: false, cues: true, sysFS: true, countdown: 3, lang: "en-GB" };
 const S = Object.assign({}, DEF, ls.get("pt", {}));
 const save = () => ls.set("pt", S);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -105,6 +105,7 @@ function timing() {
 function renderText() {
   text.innerHTML = ""; P.spans = []; P.hlPos = 0; P.curEl = null;
   const f = document.createDocumentFragment();
+  let prevW = "";
   P.items.forEach((x, i) => {
     let el;
     if (x.h !== undefined) {
@@ -116,8 +117,11 @@ function renderText() {
       if (x.p) { el.className = "pz p" + x.p; el.textContent = x.p + "s"; }
       else {
         el.className = "w" + (x.b ? " em" : "");
-        if (S.bionic) { const k = Math.ceil(x.w.length * 0.5); el.innerHTML = `<b>${esc(x.w.slice(0, k))}</b>${esc(x.w.slice(k))}`; }
-        else el.textContent = x.w;
+        let inner = esc(x.w);
+        if (S.bionic) { const k = Math.ceil(x.w.length * 0.5); inner = `<b>${esc(x.w.slice(0, k))}</b>${esc(x.w.slice(k))}`; }
+        if (S.pron && window.figura) { const fg = window.figura(x.w, prevW); el.className += " rb"; el.innerHTML = `<span class="en">${inner}</span><span class="fg">${fg ? esc(fg) : "&nbsp;"}</span>`; }
+        else el.innerHTML = inner;
+        prevW = x.w;
       }
     }
     el.dataset.i = i; f.appendChild(el); if (x.h === undefined) f.appendChild(document.createTextNode(" "));
@@ -451,7 +455,7 @@ function form() {
   <h3>Lectura</h3>${rng("fs", "Tamaño de letra", 18, 110, 2)}${rng("lh", "Interlineado", 1.1, 2.4, 0.05)}${rng("width", "Ancho del texto", 50, 100, 2)}${rng("line", "Altura de la línea de lectura", 12, 60, 1)}
   <div class="meta">Tema</div>${seg("theme", [["dark", "Oscuro"], ["black", "Negro"], ["yellow", "Amarillo"], ["light", "Claro"]])}
   <div class="meta">Letra</div>${seg("font", [["atk", "Muy legible"], ["sys", "Sistema"], ["serif", "Serif"]])}
-  <h3>Ayudas</h3><div class="chips">${tog("hl", "Resaltar palabra")}${tog("focus", "Foco en la línea")}${tog("bionic", "Lectura biónica")}${tog("cues", "Palabras clave")}${tog("mirrorH", "Espejo ⇋")}${tog("mirrorV", "Espejo ⇅")}${tog("sysFS", "Pantalla completa del sistema")}</div>
+  <h3>Ayudas</h3><div class="chips">${tog("hl", "Resaltar palabra")}${tog("focus", "Foco en la línea")}${tog("pron", "Pronunciación debajo")}${tog("bionic", "Lectura biónica")}${tog("cues", "Palabras clave")}${tog("mirrorH", "Espejo ⇋")}${tog("mirrorV", "Espejo ⇅")}${tog("sysFS", "Pantalla completa del sistema")}</div>
   <div class="meta">Cuenta atrás</div>${seg("countdown", [[0, "No"], [3, "3 s"], [5, "5 s"]])}
   <div class="meta">Idioma del reconocimiento de voz</div>${seg("lang", [["en-GB", "Inglés UK"], ["en-US", "Inglés US"]])}`;
 }
@@ -462,7 +466,7 @@ function apply(k) {
   if (k === "wpm" || k === "pauseF") { timing(); info(); }
   else if (["fs", "lh", "width", "line"].includes(k)) layout();
   else if (k === "font") { classes(); layout(); if (document.fonts) document.fonts.ready.then(layout); }
-  else if (k === "bionic" || k === "cues") { renderText(); layout(); setCur(); }
+  else if (k === "bionic" || k === "cues" || k === "pron") { renderText(); layout(); setCur(); }
   else classes();
 }
 function bindForm(root) {
@@ -517,7 +521,8 @@ function render() {
       <div class="row sb" style="margin-top:12px">
         ${voz ? `<div class="meta">Objetivo de ritmo: <b>110–125 ppm</b></div>` : `<div class="spd"><button class="btn" id="ptSm" aria-label="Más despacio">−</button><b id="ptSv">${S.wpm}</b><span class="meta">ppm</span><button class="btn" id="ptSp" aria-label="Más rápido">+</button></div>`}
         <div class="meta" id="ptEst" style="text-align:right"></div></div>
-      <button class="btn big primary" id="ptOpen" style="width:100%;margin-top:14px">▶ Empezar</button>
+      <button class="chip-t ${S.pron ? "on" : ""}" id="ptPron" style="margin-top:12px">🗣 Pronunciación debajo de cada palabra</button>
+      <button class="btn big primary" id="ptOpen" style="width:100%;margin-top:12px">▶ Empezar</button>
       <div class="meta" style="margin-top:8px;text-align:center">Dentro: ⏺ graba tu voz · toca el texto para pausar · ✕ o gesto atrás para salir</div>
     </div>
     <div id="ensRep"></div>
@@ -538,6 +543,7 @@ function render() {
   bindForm(root);
   q("#ptSlide").onchange = e => { setIdx(+e.target.value); render(); };
   q("#ptOpen").onclick = open;
+  q("#ptPron").onclick = () => { S.pron = !S.pron; save(); render(); };
   q("#ptEdS").onclick = () => { ls.set("edit." + s.n, q("#ptEd").value); render(); };
   q("#ptEdR").onclick = () => { ls.set("edit." + s.n, null); render(); };
   const sp = d => { S.wpm = Math.min(240, Math.max(60, S.wpm + d)); save(); q("#ptSv").textContent = S.wpm;

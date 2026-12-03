@@ -1,7 +1,7 @@
 "use strict";
 /* Pantalla de contraseña: descifra el contenido (AES-GCM, PBKDF2) en este dispositivo y arranca la app. */
 (function () {
-  const V = "7";
+  const V = "8";
   const $ = s => document.querySelector(s);
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const KEY = "tp.k";
@@ -34,12 +34,21 @@
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(ab.slice(0, 12)) }, window.__AK, ab.slice(12));
     return new Blob([pt], { type: "audio/mpeg" });
   };
+  /* pronunciación figurada de una palabra del guion (null si no está) */
+  window.figura = (w, prev) => {
+    const m = String(w).replace(/\*/g, "").match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9]*)$/);
+    if (!m || !m[2]) return null;
+    const k = m[2].toLowerCase().replace(/’/g, "'"), tail = m[3].replace(/["“”(]/g, ""), D = window.PRON || {};
+    if (k === "civil" && prev && /^guardia$/i.test(String(prev).replace(/[^A-Za-z]/g, ""))) return "zivíl" + tail;
+    const v = D[k] || D[k.replace(/'s$/, "")];
+    return v ? v + tail : null;
+  };
   window.forgetPass = () => { try { localStorage.removeItem(KEY); } catch (e) {} };
   function load(src) { return new Promise((ok, ko) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = ko; document.body.appendChild(s); }); }
   async function start(data) {
     RAW = data;
     const d = personalize(data);
-    window.SLIDES = d.SLIDES; window.CARDS = d.CARDS; window.TTS = d.TTS; window.QNOTE = d.QNOTE; window.AUDIO = d.AUDIO || null;
+    window.SLIDES = d.SLIDES; window.CARDS = d.CARDS; window.TTS = d.TTS; window.QNOTE = d.QNOTE; window.AUDIO = d.AUDIO || null; window.PRON = d.PRON || {};
     window.APPV = V;
     $("#brand").textContent = d.brand || "Teleprompter";
     $("#lock").hidden = true; $("#app").hidden = false;
