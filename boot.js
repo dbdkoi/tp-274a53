@@ -1,7 +1,7 @@
 "use strict";
 /* Pantalla de contraseña: descifra el contenido (AES-GCM, PBKDF2) en este dispositivo y arranca la app. */
 (function () {
-  const V = "8";
+  const V = "9";
   const $ = s => document.querySelector(s);
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const KEY = "tp.k";
@@ -50,6 +50,7 @@
     const d = personalize(data);
     window.SLIDES = d.SLIDES; window.CARDS = d.CARDS; window.TTS = d.TTS; window.QNOTE = d.QNOTE; window.AUDIO = d.AUDIO || null; window.PRON = d.PRON || {};
     window.APPV = V;
+    if (!d.PRON && !sessionStorage.getItem("tp.fix")) { sessionStorage.setItem("tp.fix", "1"); try { const rs = await navigator.serviceWorker.getRegistrations(); await Promise.all(rs.map(r => r.unregister())); const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {} location.reload(); return; }
     $("#brand").textContent = d.brand || "Teleprompter";
     $("#lock").hidden = true; $("#app").hidden = false;
     await load("ensayo.js?v=" + V); await load("prompter.js?v=" + V); await load("app.js?v=" + V);
