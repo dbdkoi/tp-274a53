@@ -10,7 +10,7 @@ const ls = {
   set(k, v) { try { if (v === null) localStorage.removeItem("pres." + k); else localStorage.setItem("pres." + k, JSON.stringify(v)); } catch (e) {} }
 };
 const DEF = { scope: "slide", mode: "auto", wpm: 125, pauseF: 1, fs: 38, lh: 1.55, width: 94, line: 33, font: "atk",
-  theme: "dark", mirrorH: false, mirrorV: false, focus: true, hl: true, bionic: false, pron: false, cues: true, sysFS: true, countdown: 3, lang: "en-GB" };
+  theme: "dark", mirrorH: false, mirrorV: false, focus: true, hl: true, hlMode: "frase", stress: true, intone: true, bionic: false, pron: false, cues: true, sysFS: true, countdown: 3, lang: "en-GB" };
 const S = Object.assign({}, DEF, ls.get("pt", {}));
 const save = () => ls.set("pt", S);
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -33,6 +33,38 @@ function tokens(text, s) {
   });
   return out;
 }
+/* Entonación natural: duración real de cada marca (antes 1/2/3 s, que hacía sonar a traductor). */
+const PZMS = [0, 350, 800, 1600];
+const pzMs = p => PZMS[p] || 0;
+const FUNC = new Set(("a an the of to and or but in on at by for with from as is are was were be been being it its this that these those we our us they their them " +
+  "you your he she his her i my me can could will would may might must should do does did not no so if than then there here also very more most much " +
+  "many all any some each every both just only into over under about after before between through during without within up out down off which who whom " +
+  "what when where how why too still even such own same other another has have had like").split(" "));
+const bare = w => String(w).toLowerCase().replace(/[^a-z0-9'’\-]/g, "").replace(/’/g, "'");
+const isContent = w => { const b = bare(w); return !!b && (/\d/.test(b) || (!FUNC.has(b) && b.replace(/'s$/, "").length >= 3)); };
+/* tono al final de un trozo: ↘ baja (fin de frase), ↗ sube (pregunta), → se mantiene (sigue la frase) */
+const tone = (prev, p) => /\?["”)]*$/.test(prev || "") ? "rise" : (/[.!]["”)]*$/.test(prev || "") || p >= 3) ? "fall" : "cont";
+const GLYPH = { fall: "↘", rise: "↗", cont: "→" };
+/* Marca trozos (entre pausas) y la palabra que lleva el acento: la última palabra con contenido del trozo. */
+function annotate(it) {
+  let c = 0, open = [], prevW = "";
+  const close = () => {
+    if (!open.length) return;
+    const k = [...open].reverse().find(i => isContent(it[i].w));
+    it[k === undefined ? open[open.length - 1] : k].st = true;
+    open = []; c++;
+  };
+  it.forEach((x, i) => {
+    if (x.w) { x.c = c; open.push(i); prevW = x.w; }
+    else if (x.p) { x.m = c; x.tn = tone(prevW, x.p); close(); }
+    else if (x.h !== undefined) { close(); prevW = ""; }
+  });
+  close();
+  /* qué trozo está «en juego» en cada posición: en una pausa, el siguiente, para que lo veas mientras respiras */
+  let nextC = c; for (let i = it.length - 1; i >= 0; i--) { if (it[i].w) nextC = it[i].c; it[i].cc = it[i].w ? it[i].c : nextC; }
+  return it;
+}
+window.PT_speech = { isContent, tone, GLYPH, pzMs };
 /* Peso de cada palabra: longitud + un respiro tras coma o punto. Normalizado para que la media = 1,
    así la velocidad en palabras/minuto es la real (antes iba más lenta de lo indicado). */
 const letters = w => (w.match(/[A-Za-z0-9À-ÿ]/g) || []).length || 1;
@@ -41,7 +73,7 @@ const MEAN = (() => { let a = 0, n = 0; SL.forEach((s, i) => tokens(s.en, i).for
 const GAP = 1500; // respiro al cambiar de diapositiva (modo charla completa)
 function estAt(list, wpm, pf) {
   let ms = 0;
-  list.forEach((i, k) => { if (k) ms += GAP * pf; tokens(getText(i), i).forEach(t => { ms += t.w ? 60000 / wpm * wt(t.w) / MEAN : t.p ? t.p * 1000 * pf : 0; }); });
+  list.forEach((i, k) => { if (k) ms += GAP * pf; tokens(getText(i), i).forEach(t => { ms += t.w ? 60000 / wpm * wt(t.w) / MEAN : t.p ? pzMs(t.p) * pf : 0; }); });
   return ms;
 }
 const estimate = list => estAt(list, S.wpm, S.pauseF);
@@ -91,7 +123,7 @@ let st, view, text, frame;
 function build() {
   const list = scopeList(), idx = cur(), it = [];
   list.forEach(i => { it.push({ h: i, s: i }); tokens(getText(i), i).forEach(t => it.push(t)); });
-  P.items = it;
+  P.items = annotate(it);
   P.wc = []; let c = 0; it.forEach((x, i) => { P.wc[i] = c; if (x.w) c++; }); P.wc[it.length] = c;
   P.script = it.map(x => x.w ? stem(norm(x.w)) : null);
   const h = it.findIndex(x => x.h === idx);
@@ -99,7 +131,7 @@ function build() {
   timing();
 }
 function timing() {
-  P.d = P.items.map((x, i) => x.w ? 60000 / S.wpm * wt(x.w) / MEAN : x.p ? x.p * 1000 * S.pauseF : (i ? GAP * S.pauseF : 0));
+  P.d = P.items.map((x, i) => x.w ? 60000 / S.wpm * wt(x.w) / MEAN : x.p ? pzMs(x.p) * S.pauseF : (i ? GAP * S.pauseF : 0));
   P.cum = [0]; P.d.forEach((d, i) => { P.cum[i + 1] = P.cum[i] + d; });
 }
 function renderText() {
@@ -114,9 +146,9 @@ function renderText() {
     } else {
       if (x.nl) f.appendChild(document.createElement("br"));
       el = document.createElement("span");
-      if (x.p) { el.className = "pz p" + x.p; el.textContent = x.p + "s"; }
+      if (x.p) { el.className = `pz p${x.p} t-${x.tn}`; el.textContent = S.intone ? GLYPH[x.tn] + (x.p >= 3 ? " ‖" : "") : "·"; el.title = x.tn === "fall" ? "Baja la voz: fin de frase" : x.tn === "rise" ? "Sube: pregunta" : "Mantén la voz: la frase sigue"; }
       else {
-        el.className = "w" + (x.b ? " em" : "");
+        el.className = "w" + (x.b ? " em" : "") + (x.st && S.stress ? " st" : "");
         let inner = esc(x.w);
         if (S.bionic) { const k = Math.ceil(x.w.length * 0.5); inner = `<b>${esc(x.w.slice(0, k))}</b>${esc(x.w.slice(k))}`; }
         if (S.pron && window.figura) { const fg = window.figura(x.w, prevW); el.className += " rb"; el.innerHTML = `<span class="en">${inner}</span><span class="fg">${fg ? esc(fg) : "&nbsp;"}</span>`; }
@@ -124,16 +156,19 @@ function renderText() {
         prevW = x.w;
       }
     }
-    el.dataset.i = i; f.appendChild(el); if (x.h === undefined) f.appendChild(document.createTextNode(" "));
+    el.dataset.i = i; if (x.c !== undefined) el.dataset.c = x.c; else if (x.m !== undefined) el.dataset.c = x.m;
+    f.appendChild(el); if (x.h === undefined) f.appendChild(document.createTextNode(" "));
     P.spans.push(el);
   });
   text.appendChild(f);
-  text.classList.toggle("nohl", !S.hl);
+  P.chunks = {}; P.spans.forEach(el => { const c = el.dataset.c; if (c !== undefined) (P.chunks[c] = P.chunks[c] || []).push(el); });
+  P.curC = null;
+  text.classList.toggle("nohl", !S.hl); text.classList.toggle("phr", S.hlMode === "frase");
 }
 function classes() {
   st.className = `pts th-${S.theme} f-${S.font}${S.focus ? " focus" : ""}${P.run ? " playing" : ""}`;
   frame.style.transform = `scale(${S.mirrorH ? -1 : 1},${S.mirrorV ? -1 : 1})`;
-  text.classList.toggle("nohl", !S.hl);
+  text.classList.toggle("nohl", !S.hl); text.classList.toggle("phr", S.hlMode === "frase");
 }
 function layout() {
   const H = view.clientHeight || 1;
@@ -148,7 +183,7 @@ function layout() {
   P.lineFirst.push(P.items.length); P.cy.push((P.cy[L] || 0) + P.lhpx);
   const mk = q(".pts-mark", st); mk.style.top = P.lineOff + "px"; mk.style.height = P.lhpx * 1.05 + "px";
   q(".pts-fade.t", st).style.height = Math.max(0, P.lineOff - P.lhpx * 0.9) + "px";
-  const bt = P.lineOff + P.lhpx * 1.7; const fb = q(".pts-fade.b", st); fb.style.top = bt + "px"; fb.style.height = Math.max(0, H - bt) + "px";
+  const bt = P.lineOff + P.lhpx * (S.hlMode === "frase" ? 3.6 : 1.7); const fb = q(".pts-fade.b", st); fb.style.top = bt + "px"; fb.style.height = Math.max(0, H - bt) + "px";
   P.sy = target(); applyY();
 }
 const lastLine = () => Math.max(0, P.cy.length - 2);
@@ -178,6 +213,12 @@ function setCur() {
   P.curEl = P.spans[p] || null;
   if (P.curEl) { P.curEl.classList.add("cur"); if (P.off && P.run) P.curEl.classList.add("wait"); }
   P.hlPos = p;
+  const it = P.items[p], c = it ? it.cc : null;
+  if (c !== P.curC) {
+    if (P.curC !== null && P.chunks[P.curC]) P.chunks[P.curC].forEach(el => el.classList.remove("ph"));
+    if (c !== null && c !== undefined && P.chunks[c]) P.chunks[c].forEach(el => el.classList.add("ph"));
+    P.curC = c;
+  }
 }
 
 /* ---------- motor ---------- */
@@ -455,7 +496,9 @@ function form() {
   <h3>Lectura</h3>${rng("fs", "Tamaño de letra", 18, 110, 2)}${rng("lh", "Interlineado", 1.1, 2.4, 0.05)}${rng("width", "Ancho del texto", 50, 100, 2)}${rng("line", "Altura de la línea de lectura", 12, 60, 1)}
   <div class="meta">Tema</div>${seg("theme", [["dark", "Oscuro"], ["black", "Negro"], ["yellow", "Amarillo"], ["light", "Claro"]])}
   <div class="meta">Letra</div>${seg("font", [["atk", "Muy legible"], ["sys", "Sistema"], ["serif", "Serif"]])}
-  <h3>Ayudas</h3><div class="chips">${tog("hl", "Resaltar palabra")}${tog("focus", "Foco en la línea")}${tog("pron", "Pronunciación debajo")}${tog("bionic", "Lectura biónica")}${tog("cues", "Palabras clave")}${tog("mirrorH", "Espejo ⇋")}${tog("mirrorV", "Espejo ⇅")}${tog("sysFS", "Pantalla completa del sistema")}</div>
+  <h3>Ayudas</h3><div class="chips">${tog("hl", "Resaltar")}${tog("stress", "Acento subrayado")}${tog("intone", "Flechas de entonación")}${tog("focus", "Foco en la línea")}${tog("pron", "Pronunciación debajo")}${tog("bionic", "Lectura biónica")}${tog("cues", "Palabras clave")}${tog("mirrorH", "Espejo ⇋")}${tog("mirrorV", "Espejo ⇅")}${tog("sysFS", "Pantalla completa del sistema")}</div>
+  <div class="meta">Qué se resalta</div>${seg("hlMode", [["frase", "La frase entera"], ["palabra", "Solo la palabra"]])}
+  <div class="meta" style="margin-top:6px">→ la voz se mantiene, la frase sigue · ↘ baja la voz, fin de frase · ↗ pregunta · <u>subrayado</u> = palabra con más fuerza</div>
   <div class="meta">Cuenta atrás</div>${seg("countdown", [[0, "No"], [3, "3 s"], [5, "5 s"]])}
   <div class="meta">Idioma del reconocimiento de voz</div>${seg("lang", [["en-GB", "Inglés UK"], ["en-US", "Inglés US"]])}`;
 }
@@ -466,7 +509,7 @@ function apply(k) {
   if (k === "wpm" || k === "pauseF") { timing(); info(); }
   else if (["fs", "lh", "width", "line"].includes(k)) layout();
   else if (k === "font") { classes(); layout(); if (document.fonts) document.fonts.ready.then(layout); }
-  else if (k === "bionic" || k === "cues" || k === "pron") { renderText(); layout(); setCur(); }
+  else if (["bionic", "cues", "pron", "stress", "intone", "hlMode"].includes(k)) { renderText(); layout(); setCur(); }
   else classes();
 }
 function bindForm(root) {
@@ -485,7 +528,7 @@ function bindForm(root) {
     const min = parseFloat(String(q("#ptMin", root).value).replace(",", "."));
     if (!(min > 0)) return;
     let W = 0, Pz = 0;
-    scopeList().forEach((i, k) => { if (k) Pz += GAP * S.pauseF; tokens(getText(i), i).forEach(t => { if (t.w) W += wt(t.w) / MEAN; else if (t.p) Pz += t.p * 1000 * S.pauseF; }); });
+    scopeList().forEach((i, k) => { if (k) Pz += GAP * S.pauseF; tokens(getText(i), i).forEach(t => { if (t.w) W += wt(t.w) / MEAN; else if (t.p) Pz += pzMs(t.p) * S.pauseF; }); });
     const avail = min * 60000 - Pz;
     if (avail <= 0) { alertBox(root, "No cabe en ese tiempo ni sin hablar: reduce las pausas."); return; }
     S.wpm = Math.round(Math.min(240, Math.max(60, W / avail * 60000))); save();
@@ -525,6 +568,14 @@ function render() {
       <button class="btn big primary" id="ptOpen" style="width:100%;margin-top:12px">▶ Empezar</button>
       <div class="meta" style="margin-top:8px;text-align:center">Dentro: ⏺ graba tu voz · toca el texto para pausar · ✕ o gesto atrás para salir</div>
     </div>
+    <details class="card natural"><summary><b>🎙 Cómo sonar natural, no como un traductor</b></summary>
+      <ol class="nat">
+        <li><b>Mira la frase entera antes de decirla.</b> Mientras respiras en una pausa, ya se ilumina la frase siguiente: léela con los ojos y dila de un tirón, no palabra a palabra.</li>
+        <li><span class="pz t-cont">→</span> <b>En una coma no pares.</b> Respiro corto y la voz se queda arriba, como cuando dices «y…».</li>
+        <li><span class="pz t-fall">↘</span> <b>Solo aquí baja la voz</b> y para un momento. Si no ves la flecha, la frase no ha terminado: no bajes el tono antes.</li>
+        <li><span class="stw">Subrayado</span>: <b>más fuerza y un poco más largo.</b> Las palabras pequeñas (the, of, to, and, a) van rápidas y flojas.</li>
+        <li><b>Ejercicio:</b> Guion → Escuchar → «Repetir esta diapositiva». Escucha una frase, pausa e imítala exagerando la melodía. Después grábate aquí con ⏺ y compara.</li>
+      </ol></details>
     <div id="ensRep"></div>
     <details class="card"><summary><b>⚙ Ajustes de lectura</b> <span class="meta">letra, tema, pausas, espejo…</span></summary><div class="meta fitmsg" style="margin-top:8px"></div>${form()}</details>
     <details class="card"><summary><b>✎ Editar el texto de la diapositiva ${s.n}</b>${edited ? ' <span class="badge">editado</span>' : ""}</summary>

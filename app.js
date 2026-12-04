@@ -26,10 +26,30 @@ const state = {
 
 /* ---------- utilidades ---------- */
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const pill = m => `<span class="pz p${m.length}" title="Pausa de ${m.length} s">${m.length}s</span>`;
+/* Marcas de entonación: → la voz se mantiene · ↘ baja (fin de frase) · ↗ pregunta. Mismas reglas que el teleprompter. */
+const TONE_T = { fall: "Baja la voz: fin de frase", rise: "Sube: pregunta", cont: "Mantén la voz: la frase sigue" };
+function pill(m, prev) {
+  const p = m.length, sp = window.PT_speech;
+  if (!sp) return `<span class="pz p${p}">${p}s</span>`;
+  const tn = sp.tone(String(prev || "").replace(/\*/g, ""), p);
+  return `<span class="pz p${p} t-${tn}" title="${TONE_T[tn]}">${sp.GLYPH[tn]}${p >= 3 ? " ‖" : ""}</span>`;
+}
+/* Texto con pausas, entonación y la palabra acentuada de cada trozo subrayada. */
 function fmt(t) {
-  let h = esc(t);
-  h = h.replace(/\/{1,3}/g, pill); // primero las pausas: así no tocan las barras de las etiquetas
+  const sp = window.PT_speech;
+  let out = "", prev = "";
+  t.split(/(\/{1,3})/).forEach(seg => {
+    if (/^\/{1,3}$/.test(seg)) { const tn = sp ? sp.tone(prev.replace(/\*/g, ""), seg.length) : "cont"; out += `\u0003${seg.length}${tn}\u0004`; return; }
+    const toks = seg.split(/(\s+)/);
+    if (sp) {
+      for (let i = toks.length - 1; i >= 0; i--) if (/\S/.test(toks[i]) && sp.isContent(toks[i].replace(/\*/g, ""))) { toks[i] = toks[i].replace(/([A-Za-z0-9À-ÿ][A-Za-z0-9À-ÿ'’\-]*)/, "\u0001$1\u0002"); break; }
+    }
+    const last = [...toks].reverse().find(x => /\S/.test(x)); if (last) prev = last;
+    out += toks.join("");
+  });
+  let h = esc(out);
+  h = h.replace(/\u0003(\d)(\w+)\u0004/g, (m, p, tn) => `<span class="pz p${p} t-${tn}" title="${TONE_T[tn]}">${sp ? sp.GLYPH[tn] : ""}${+p >= 3 ? " ‖" : ""}</span>`);
+  h = h.replace(/\u0001/g, '<span class="stw">').replace(/\u0002/g, "</span>");
   h = h.replace(/\*\*([\s\S]+?)\*\*/g, "<strong>$1</strong>");
   return h.replace(/\n/g, "<br>");
 }
@@ -267,7 +287,7 @@ function renderLeer(root) {
       <button class="btn big" id="next" aria-label="Siguiente">▶</button></div>
     <details class="card"><summary class="meta">Velocidad de la voz: <b id="rv">${state.rate.toFixed(2)}×</b></summary>
       <input type="range" id="rate" min="0.6" max="1.1" step="0.05" value="${state.rate}"></details>
-    <div class="meta">Desliza a los lados para cambiar de diapositiva. Las marcas <span class="pz">1s</span> <span class="pz p2">2s</span> <span class="pz p3">3s</span> son pausas: respira en cada una.</div>`;
+    <div class="meta">Desliza a los lados para cambiar de diapositiva. <span class="pz t-cont">→</span> mantén la voz, la frase sigue · <span class="pz t-fall">↘</span> baja la voz, fin de frase · <span class="stw">subrayado</span> = palabra con más fuerza.</div>`;
   $("#jump").onchange = e => goSlide(+e.target.value);
   $$("[data-v]", root).forEach(b => b.onclick = () => { state.view = b.dataset.v; store.set("view", state.view); renderLeer(root); });
   $("#es").onclick = () => { state.showES = !state.showES; store.set("showES", state.showES); renderLeer(root); };
@@ -362,7 +382,7 @@ function renderMem(root) {
   const hidden = new Set(order.slice(0, Math.round(wordIdx.length * state.hide / 100)));
   const html = toks.map((t, i) => {
     if (/^\s+$/.test(t)) return t.includes("\n") ? "<br>" : " ";
-    if (/^\/{1,3}$/.test(t)) return pill(t);
+    if (/^\/{1,3}$/.test(t)) return pill(t, toks.slice(0, i).reverse().find(x => /\S/.test(x) && !/^\/+$/.test(x)));
     if (hidden.has(i)) return `<span class="blank">${esc(t)}</span>`;
     return esc(t);
   }).join("");
@@ -443,7 +463,7 @@ function renderFigura(root) {
   getText(prIdx).split(/(\s+)/).forEach(t => {
     if (!t) return;
     if (/^\s+$/.test(t)) { html += t.includes("\n") ? "<br>" : " "; return; }
-    if (/^\/{1,3}$/.test(t)) { html += pill(t) + " "; return; }
+    if (/^\/{1,3}$/.test(t)) { html += pill(t, prev) + " "; return; }
     const parts = t.split("**"), w = parts.join("");
     const wasBold = bold || (parts.length > 1 && parts[0] === "");
     if (parts.length > 1) bold = (parts.length - 1) % 2 ? !bold : bold;

@@ -1,7 +1,7 @@
 "use strict";
 /* Pantalla de contraseña: descifra el contenido (AES-GCM, PBKDF2) en este dispositivo y arranca la app. */
 (function () {
-  const V = "10";
+  const V = "12";
   const $ = s => document.querySelector(s);
   const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
   const KEY = "tp.k";
