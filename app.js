@@ -185,7 +185,7 @@ function auUI() {
 }
 function miniUI() {
   const m = $("#mini"); if (!m) return;
-  const show = !!AU.url && (AU.el.currentTime > 0 || !AU.el.paused) && !(state.tab === "guion" && state.gMode === "escuchar") && location.hash !== "#teleprompter";
+  const show = !!AU.url && !AU.shadow && !AU.segUsed && !SEG.end && (AU.el.currentTime > 0 || !AU.el.paused) && !(state.tab === "guion" && state.gMode === "escuchar") && location.hash !== "#teleprompter";
   m.hidden = !show; document.body.classList.toggle("withmini", show);
   if (!show) return;
   const i = chapAt(AU.el.currentTime), s = SLIDES[slideIdxOfN(MK[i] ? MK[i][0] : 1)];
@@ -197,7 +197,7 @@ $("#miniGo").onclick = () => { state.gMode = "escuchar"; store.set("gMode", "esc
 
 /* ---------- navegación ---------- */
 function showTab(t) {
-  stopSpeak(); qStop(); if (window.PT) PT.leave(); if (window.ENS) ENS.leave();
+  stopSpeak(); qStop(); if (typeof shStop === "function") shStop(); if (window.PT) PT.leave(); if (window.ENS) ENS.leave();
   if (t !== "ajustes") { state.tab = t; store.set("tab7", t); } else state.back = state.tab === "ajustes" ? state.back : state.tab;
   $$(".tab").forEach(s => s.hidden = s.id !== "tab-" + t);
   $$("#nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
@@ -318,6 +318,7 @@ document.addEventListener("keydown", e => {
 });
 
 async function renderEscuchar(root) {
+  AU.segUsed = false;
   if (!MK.length) { root.innerHTML = `<div class="card meta">Esta versión no trae audio.</div>`; return; }
   if (!AU.url) {
     root.innerHTML = `<div class="card"><b>🎧 Audio de la charla</b><div class="meta" style="margin-top:6px">Descifrando el audio (5 MB)…</div></div>`;
@@ -455,12 +456,11 @@ function renderPron(root) {
   $$("[data-pm]", root).forEach(b => b.onclick = () => { stopSpeak(); store.set("prMode", b.dataset.pm); renderPron(root); });
   (m === "texto" ? renderFigura : renderPalabras)($("#prBody"));
 }
-let prIdx = store.get("prIdx", 0);
-function renderFigura(root) {
-  prIdx = Math.min(Math.max(prIdx, 0), SLIDES.length - 1);
-  const s = SLIDES[prIdx], solo = store.get("prSolo", false);
+
+/* Pronunciación figurada de un texto: lo grande como se dice, el inglés debajo. */
+function figHtml(text, solo) {
   let bold = false, prev = "", html = "";
-  getText(prIdx).split(/(\s+)/).forEach(t => {
+  text.split(/(\s+)/).forEach(t => {
     if (!t) return;
     if (/^\s+$/.test(t)) { html += t.includes("\n") ? "<br>" : " "; return; }
     if (/^\/{1,3}$/.test(t)) { html += pill(t, prev) + " "; return; }
@@ -471,9 +471,57 @@ function renderFigura(root) {
     const fg = window.figura ? window.figura(w, prev) : null; prev = w;
     html += `<span class="fw${wasBold ? " em" : ""}" data-w="${esc(w.replace(/[^A-Za-z0-9'’\- ]/g, ""))}"><b>${esc(fg || w)}</b>${solo ? "" : `<small>${esc(w)}</small>`}</span> `;
   });
+  return html;
+}
+/* Frases tal como se generó el audio: separadas por // o ///. */
+const sentencesOf = text => text.replace(/\n/g, " ").split(/\s*(?:\/\/\/|\/\/)\s*/).filter(p => p.replace(/\*\*/g, "").replace(/\s*\/\s*/g, ", ").replace(/^[\s,]+|[\s,]+$/g, ""));
+const SENT = (window.AUDIO && window.AUDIO.sent) || [];
+const sentTimes = (i, sents) => (SENT[i] && SENT[i].length === sents.length) ? SENT[i] : null;
+
+/* Reproducir un trozo del audio y parar solo al final. */
+const SEG = { raf: 0, end: 0, onEnd: null };
+function segStop() { cancelAnimationFrame(SEG.raf); SEG.raf = 0; SEG.end = 0; SEG.onEnd = null; }
+function segCheck() {
+  if (!SEG.end) return;
+  if (AU.el.currentTime >= SEG.end) { AU.el.pause(); const f = SEG.onEnd; segStop(); AU.el.playbackRate = state.auRate; if (f) f(); }
+}
+AU.el.addEventListener("timeupdate", segCheck);
+async function playSeg(a, b, rate, onEnd) {
+  if (!(await audioLoad())) return false;
+  stopSpeak(); segStop(); AU.loop = false; AU.segUsed = true;
+  AU.el.playbackRate = rate; AU.el.currentTime = Math.max(0, a - 0.05);
+  try { await AU.el.play(); } catch (e) { return false; }
+  SEG.end = b + 0.08; SEG.onEnd = onEnd;
+  const loop = () => { if (!SEG.end) return; if (AU.el.paused) { segStop(); return; } segCheck(); if (SEG.end) SEG.raf = requestAnimationFrame(loop); };
+  SEG.raf = requestAnimationFrame(loop);
+  return true;
+}
+
+/* Estado del modo «frase a frase» (shadowing) */
+const SH = { i: store.get("shI", 0), t: 0, mr: null, stream: null, chunks: [], url: null, me: null };
+function shStop() {
+  clearTimeout(SH.t); SH.t = 0; segStop();
+  if (AU.shadow) AU.el.pause();
+  AU.shadow = false;
+  if (SH.mr && SH.mr.state !== "inactive") { SH.mr.onstop = null; try { SH.mr.stop(); } catch (e) {} }
+  if (SH.stream) { SH.stream.getTracks().forEach(t => t.stop()); SH.stream = null; }
+  if (SH.me) { SH.me.pause(); SH.me = null; }
+}
+
+let prIdx = store.get("prIdx", 0);
+function renderFigura(root) {
+  prIdx = Math.min(Math.max(prIdx, 0), SLIDES.length - 1);
+  const view = store.get("prView", "frase");
+  root.innerHTML = seg("pv", view, [["frase", "🎧 Frase a frase"], ["texto", "📜 Texto completo"]]) + `<div id="pvBody" style="margin-top:10px"></div>`;
+  $$("[data-pv]", root).forEach(b => b.onclick = () => { shStop(); stopSpeak(); store.set("prView", b.dataset.pv); renderFigura(root); });
+  (view === "frase" ? renderShadow : renderFigTexto)($("#pvBody"));
+}
+function renderFigTexto(root) {
+  AU.shadow = false;
+  const solo = store.get("prSolo", false);
   root.innerHTML = `
     <select id="prSel" class="sel">${SLIDES.map((x, i) => `<option value="${i}" ${i === prIdx ? "selected" : ""}>${x.n}. ${esc(x.title)}</option>`).join("")}</select>
-    <div class="card"><div class="fgtext">${html}</div></div>
+    <div class="card"><div class="fgtext">${figHtml(getText(prIdx), solo)}</div></div>
     <div class="row">
       <button class="btn big" id="prP" aria-label="Anterior">◀</button>
       <button class="btn big primary grow" id="prSay">🔊 Escuchar</button>
@@ -485,12 +533,108 @@ function renderFigura(root) {
       <b>sh</b> = como mandar callar. · <b>j</b> = aspirada y suave, como un suspiro. · <b>w</b> = u rápida (wi, wel). · <b>y</b> = i de «yo» (yu, yes).<br>
       <b>v</b> = labio de abajo con los dientes de arriba, no como b. · <b>e</b> en sílaba débil = sonido flojo y corto, casi mudo.<br>
       Es una aproximación en inglés británico, como el audio. Las palabras en español (nombres, siglas españolas) se leen en español.</div></details>`;
-  $("#prSel").onchange = e => { prIdx = +e.target.value; store.set("prIdx", prIdx); renderFigura(root); };
-  const go = d => { stopSpeak(); prIdx += d; store.set("prIdx", Math.min(Math.max(prIdx, 0), SLIDES.length - 1)); renderFigura(root); window.scrollTo(0, 0); };
+  $("#prSel").onchange = e => { prIdx = +e.target.value; store.set("prIdx", prIdx); renderFigTexto(root); };
+  const go = d => { stopSpeak(); segStop(); AU.el.pause(); prIdx = Math.min(Math.max(prIdx + d, 0), SLIDES.length - 1); store.set("prIdx", prIdx); renderFigTexto(root); window.scrollTo(0, 0); };
   $("#prP").onclick = () => go(-1); $("#prN").onclick = () => go(1);
-  $("#prSay").onclick = () => speak(getText(prIdx));
-  $("#prSolo").onclick = () => { store.set("prSolo", !solo); renderFigura(root); };
+  $("#prSay").onclick = async () => {
+    const tm = sentTimes(prIdx, sentencesOf(getText(prIdx)));
+    if (!tm || !(await playSeg(tm[0][0], tm[tm.length - 1][1], state.auRate, null))) speak(getText(prIdx));
+  };
+  $("#prSolo").onclick = () => { store.set("prSolo", !solo); renderFigTexto(root); };
   $$(".fw", root).forEach(el => el.onclick = () => { $$(".fw.on", root).forEach(x => x.classList.remove("on")); el.classList.add("on"); speak(el.dataset.w); });
+}
+function renderShadow(root, autoplay) {
+  shStop(); AU.shadow = true;
+  const sents = sentencesOf(getText(prIdx));
+  SH.i = Math.min(Math.max(SH.i, 0), sents.length - 1); store.set("shI", SH.i);
+  const tms = sentTimes(prIdx, sents), tm = tms ? tms[SH.i] : null;
+  const solo = store.get("prSolo", false), rate = store.get("shRate", 0.9), auto = store.get("shAuto", false);
+  const P0 = window.AUDIO && window.AUDIO.personal, personal = P0 && P0[0] === prIdx && P0[1] === SH.i;
+  const durS = tm ? (tm[1] - tm[0]) / rate : Math.max(2, sents[SH.i].split(/\s+/).length / 2.2);
+  root.innerHTML = `
+    <select id="prSel" class="sel">${SLIDES.map((x, i) => `<option value="${i}" ${i === prIdx ? "selected" : ""}>${x.n}. ${esc(x.title)}</option>`).join("")}</select>
+    <div class="card shadow">
+      <div class="row sb"><span class="meta">Diapositiva ${SLIDES[prIdx].n} · frase ${SH.i + 1} de ${sents.length}</span><span class="meta">${Math.round(durS)} s</span></div>
+      <div class="dots">${sents.map((_, k) => `<i class="${k < SH.i ? "d" : k === SH.i ? "on" : ""}" data-k="${k}"></i>`).join("")}</div>
+      <div class="fgtext sh">${figHtml(sents[SH.i] + " //", solo)}</div>
+      ${personal ? `<div class="meta" style="margin-top:6px">Tu presentación no está en el audio: solo suena «and I also contribute to the doctrine section on drones». El principio lo dices tú.</div>` : ""}
+      ${tm ? "" : `<div class="meta" style="margin-top:6px">Esta frase no coincide con el audio (texto editado): suena con la voz del móvil.</div>`}
+      <div class="shst" id="shSt">Pulsa ▶, escucha mirando la pronunciación y repítela tú.</div>
+      <div class="shbar"><i id="shBar"></i></div>
+    </div>
+    <div class="ctl">
+      <button id="shP" aria-label="Frase anterior">⏮</button>
+      <button id="shPlay" class="main" aria-label="Escuchar la frase">▶</button>
+      <button id="shN" aria-label="Frase siguiente">⏭</button></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn big grow" id="shRep">🔁 Otra vez</button>
+      <button class="btn big grow" id="shRec">🎙 Grabarme</button></div>
+    <div class="meta" style="margin-top:10px">Velocidad</div>
+    <div class="seg">${[[0.75, "0,75×"], [0.9, "0,9×"], [1, "1×"]].map(([v, l]) => `<button data-sr="${v}" class="${rate === v ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="chips" style="margin-top:10px">
+      <button class="chip-t ${auto ? "on" : ""}" id="shAuto">Pasar solo a la siguiente</button>
+      <button class="chip-t ${solo ? "on" : ""}" id="shSolo">Ocultar el inglés</button></div>
+    <details class="card"><summary><b>Cómo hacer el shadowing</b></summary><ol class="nat">
+      <li>Pulsa ▶ y escucha la frase mirando la pronunciación.</li>
+      <li>Cuando pare, repítela en voz alta imitando la melodía: <span class="pz t-cont">→</span> sigue arriba, <span class="pz t-fall">↘</span> baja, y la palabra <span class="stw">subrayada</span> con más fuerza.</li>
+      <li>Si te cuesta, ponla a 0,75× y repite con 🔁 hasta que salga sin pensar. Luego sube a 1×.</li>
+      <li>🎙 Grabarme: dila, pulsa ■ y oirás el original y después a ti, para comparar.</li>
+      <li>Con «Pasar solo a la siguiente» te deja tiempo para repetir y sigue sola: útil paseando con auriculares.</li></ol></details>`;
+  const st = t => { const e = $("#shSt"); if (e) e.textContent = t; };
+  const bar = (ms) => { const b = $("#shBar"); if (!b) return; b.style.transition = "none"; b.style.width = "0"; if (!ms) return; void b.offsetWidth; b.style.transition = `width ${ms}ms linear`; b.style.width = "100%"; };
+  const pb = on => { const b = $("#shPlay"); if (b) b.textContent = on ? "⏸" : "▶"; };
+  const go = (d, play) => {
+    shStop();
+    let i = SH.i + d;
+    if (i >= sents.length) { if (prIdx >= SLIDES.length - 1) { st("Fin de la charla. ¡Bien hecho!"); return; } prIdx++; i = 0; }
+    else if (i < 0) { if (prIdx === 0) i = 0; else { prIdx--; i = sentencesOf(getText(prIdx)).length - 1; } }
+    SH.i = i; store.set("prIdx", prIdx); renderShadow(root, play);
+  };
+  const yourTurn = () => {
+    pb(false); st("🗣 Ahora tú: repítela en voz alta");
+    const T = Math.round(durS * 1400 + 1200); bar(T);
+    if (store.get("shAuto", false)) SH.t = setTimeout(() => go(1, true), T);
+  };
+  const play = async () => {
+    clearTimeout(SH.t); bar(0);
+    if (SEG.end) { segStop(); AU.el.pause(); pb(false); st("En pausa."); return; }
+    st("🔊 Escucha…"); pb(true);
+    if (!tm || !(await playSeg(tm[0], tm[1], rate, yourTurn))) {
+      speak(sents[SH.i].replace(/\//g, " ")); SH.t = setTimeout(yourTurn, durS * 1000 + 400);
+    }
+  };
+  $("#prSel").onchange = e => { prIdx = +e.target.value; SH.i = 0; store.set("prIdx", prIdx); renderShadow(root); };
+  $("#shPlay").onclick = play;
+  $("#shRep").onclick = () => { shStop(); AU.shadow = true; play(); };
+  $("#shN").onclick = () => go(1, true);
+  $("#shP").onclick = () => go(-1, true);
+  $$(".dots i", root).forEach(d => d.onclick = () => { SH.i = +d.dataset.k; renderShadow(root, true); });
+  $$("[data-sr]", root).forEach(b => b.onclick = () => { store.set("shRate", +b.dataset.sr); renderShadow(root); });
+  $("#shAuto").onclick = () => { store.set("shAuto", !auto); renderShadow(root); };
+  $("#shSolo").onclick = () => { store.set("prSolo", !solo); renderShadow(root); };
+  $$(".fw", root).forEach(el => el.onclick = () => { $$(".fw.on", root).forEach(x => x.classList.remove("on")); el.classList.add("on"); speak(el.dataset.w); });
+  /* Grabarme: grabas tu frase y suena el original seguido de ti */
+  $("#shRec").onclick = async () => {
+    const btn = $("#shRec");
+    if (SH.mr && SH.mr.state === "recording") { SH.mr.stop(); return; }
+    clearTimeout(SH.t); segStop(); AU.el.pause(); pb(false); bar(0);
+    try {
+      SH.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      SH.chunks = []; SH.mr = new MediaRecorder(SH.stream);
+      SH.mr.ondataavailable = e => { if (e.data && e.data.size) SH.chunks.push(e.data); };
+      SH.mr.onstop = () => {
+        if (SH.stream) { SH.stream.getTracks().forEach(t => t.stop()); SH.stream = null; }
+        btn.textContent = "🎙 Grabarme"; btn.classList.remove("recon");
+        if (SH.url) URL.revokeObjectURL(SH.url);
+        SH.url = URL.createObjectURL(new Blob(SH.chunks, { type: SH.mr.mimeType || "audio/webm" }));
+        const mine = () => { st("🎧 Ahora tú…"); SH.me = new Audio(SH.url); SH.me.onended = () => st("Compara: ¿suena igual la melodía? Repite o pasa a la siguiente."); SH.me.play().catch(() => {}); };
+        st("🎧 Primero el original…");
+        if (tm) playSeg(tm[0], tm[1], rate, () => setTimeout(mine, 400)); else mine();
+      };
+      SH.mr.start(); btn.textContent = "■ Parar"; btn.classList.add("recon"); st("🎙 Grabando… di la frase y pulsa ■");
+    } catch (e) { st("No hay acceso al micrófono. Revisa el permiso del navegador."); }
+  };
+  if (autoplay) play();
 }
 function renderPalabras(root) {
   const all = [...CARDS.nums.map(c => ({ ...c, num: true })), ...CARDS.pron];

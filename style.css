@@ -259,3 +259,14 @@ details[open] > summary{margin-bottom:6px}
 .nat{margin:8px 0 0;padding-left:20px;font-size:15.5px;line-height:1.5}.nat li{margin-bottom:8px}
 .nat .pz{font-size:1.1em}
 .pts-text.phr .ph.done{opacity:.72}
+
+/* ===== v13: frase a frase (shadowing) ===== */
+.shadow .fgtext.sh{font-size:27px;line-height:1.2;margin:12px 0 4px;min-height:120px}
+.dots{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.dots i{width:12px;height:12px;border-radius:50%;background:var(--pz);cursor:pointer}
+.dots i.d{background:color-mix(in srgb,var(--accent) 45%,var(--pz))}
+.dots i.on{background:var(--accent);transform:scale(1.25)}
+.shst{margin-top:12px;font-size:17px;font-weight:700;min-height:1.4em}
+.shbar{height:8px;border-radius:999px;background:var(--pz);overflow:hidden;margin-top:8px}
+.shbar i{display:block;height:100%;width:0;background:var(--accent)}
+.btn.recon{background:#c2362b;border-color:#c2362b;color:#fff}
